@@ -10,6 +10,9 @@
 
   var ENERGY_MAX = 35;
   var ENERGY_REGEN_MS = 2 * 60 * 1000;      // +1 ⚡ раз в 2 минуты
+  var ENERGY_BLITZ_GAIN = 3;                // Блиц змейки: +3 ⚡
+  var ENERGY_DRILL_GAIN = 2;                // Работа над ошибками: +2 ⚡
+  var ENERGY_BONUS_CAP_24H = 70;            // макс 70 доп. ⚡ за 24 ч
   var HEARTS_MAX = 5;
   var HEART_REGEN_MS = 60 * 60 * 1000;      // +1 ❤️ каждый час
   var HEART_CAP_24H = 5;                    // макс 5 ❤️ ручным восстановлением за 24 ч
@@ -65,6 +68,7 @@
       lastDay: '',
       energy: ENERGY_MAX,
       energyTs: now,
+      energyBonusLog: [],
       hearts: HEARTS_MAX,
       heartsTs: now,
       heartRestoreLog: [],
@@ -102,6 +106,7 @@
     if (typeof st.hearts !== 'number' || isNaN(st.hearts)) st.hearts = HEARTS_MAX;
     if (!st.heartsTs) st.heartsTs = Date.now();
     if (!Array.isArray(st.heartRestoreLog)) st.heartRestoreLog = [];
+    if (!Array.isArray(st.energyBonusLog)) st.energyBonusLog = [];
     return st;
   }
 
@@ -167,12 +172,36 @@
     return true;
   }
 
-  function addEnergy(amount) {
+  function bonusEnergyUsed24h() {
+    var now = Date.now();
+    state.energyBonusLog = (state.energyBonusLog || []).filter(function (e) {
+      return e && typeof e.ts === 'number' && typeof e.amt === 'number' && e.amt > 0 && (now - e.ts < DAY_MS);
+    });
+    return state.energyBonusLog.reduce(function (sum, e) { return sum + e.amt; }, 0);
+  }
+
+  function bonusEnergyUnlockIn() {
+    if (!state.energyBonusLog || !state.energyBonusLog.length) return '';
+    var oldest = state.energyBonusLog.reduce(function (m, e) { return Math.min(m, e.ts); }, Date.now());
+    return fmtHHMM(DAY_MS - (Date.now() - oldest));
+  }
+
+  function grantBonusEnergy(amount) {
     tickEconomy();
-    state.energy = Math.min(ENERGY_MAX, state.energy + amount);
+    var used = bonusEnergyUsed24h();
+    var remain = Math.max(0, ENERGY_BONUS_CAP_24H - used);
+    var gain = Math.min(amount, remain);
+    if (gain <= 0) return 0;
+    state.energy = Math.min(ENERGY_MAX, state.energy + gain);
     if (state.energy >= ENERGY_MAX) state.energyTs = Date.now();
+    state.energyBonusLog.push({ ts: Date.now(), amt: gain });
     saveState();
     renderTopbar();
+    return gain;
+  }
+
+  function addEnergy(amount) {
+    return grantBonusEnergy(amount);
   }
 
   function loseHeart() {
@@ -317,27 +346,33 @@
   /* ==================== Модалки ⚡ Энергии и ❤️ Жизней ==================== */
   function openEnergyModal(neededCost) {
     tickEconomy();
+    var used = bonusEnergyUsed24h();
+    var locked = used >= ENERGY_BONUS_CAP_24H;
+    var unlockIn = locked ? bonusEnergyUnlockIn() : '';
     var nextIn = state.energy < ENERGY_MAX ? fmtMMSS(ENERGY_REGEN_MS - ((Date.now() - state.energyTs) % ENERGY_REGEN_MS)) : 'Полный заряд';
     var warn = neededCost ? '<p class="auth-err" style="margin:0 0 8px">Для этого задания нужно ' + neededCost + ' ⚡, а сейчас у вас ' + state.energy + ' ⚡.</p>' : '';
+    var capWarn = locked
+      ? '<p class="auth-err" style="margin:0 0 10px">Суточный лимит доп. энергии исчерпан (' + ENERGY_BONUS_CAP_24H + ' / ' + ENERGY_BONUS_CAP_24H + ' ⚡ за 24 ч). Следующая подзарядка откроется через ' + unlockIn + ' — а пассивное восстановление (+1 ⚡ раз в 2 минуты) продолжает работать.</p>'
+      : '';
     openModal(
       '<div class="hero-snake">' + snakeImg('idle', 64, true) +
         '<div><h2 class="snake-scale-text" style="margin:0">Энергия: ' + state.energy + ' / ' + ENERGY_MAX + ' ⚡</h2>' +
-        '<p class="muted" style="margin:3px 0 0;font-size:.86rem">Восстанавливается само: +1 ⚡ раз в 2 минуты (' + (state.energy < ENERGY_MAX ? 'следующая через ' + nextIn : 'максимум') + ')</p></div></div>' +
-      warn +
-      '<div class="challenge-card">' +
-        '<div class="challenge-top"><span class="challenge-title">⚡ Блиц змейки</span><span class="cost-tag">+5 ⚡</span></div>' +
-        '<div class="challenge-desc">5 быстрых переводов за 30 секунд. Наберите от 4 правильных — и энергия сразу пополнится.</div>' +
-        '<button type="button" id="mStartBlitz" class="btn3d green full">Начать блиц (30 сек)</button>' +
+        '<p class="muted" style="margin:3px 0 0;font-size:.85rem">+1 ⚡ раз в 2 минуты (' + (state.energy < ENERGY_MAX ? 'следующая через ' + nextIn : 'максимум') + ') · Доп. энергия за 24 ч: <b>' + used + ' / ' + ENERGY_BONUS_CAP_24H + ' ⚡</b></p></div></div>' +
+      warn + capWarn +
+      '<div class="challenge-card' + (locked ? ' is-locked' : '') + '">' +
+        '<div class="challenge-top"><span class="challenge-title">⚡ Блиц змейки</span><span class="cost-tag">+' + ENERGY_BLITZ_GAIN + ' ⚡</span></div>' +
+        '<div class="challenge-desc">5 быстрых переводов за 30 секунд. Наберите от 4 правильных — и получите +' + ENERGY_BLITZ_GAIN + ' ⚡.</div>' +
+        '<button type="button" id="mStartBlitz" class="btn3d green full"' + (locked ? ' disabled' : '') + '>' + (locked ? 'Лимит ' + ENERGY_BONUS_CAP_24H + '/' + ENERGY_BONUS_CAP_24H + ' ⚡ за 24 ч' : 'Начать блиц (+' + ENERGY_BLITZ_GAIN + ' ⚡, 30 сек)') + '</button>' +
       '</div>' +
-      '<div class="challenge-card">' +
-        '<div class="challenge-top"><span class="challenge-title">🔁 Работа над ошибками</span><span class="cost-tag">+4 ⚡</span></div>' +
+      '<div class="challenge-card' + (locked ? ' is-locked' : '') + '">' +
+        '<div class="challenge-top"><span class="challenge-title">🔁 Работа над ошибками</span><span class="cost-tag">+' + ENERGY_DRILL_GAIN + ' ⚡</span></div>' +
         '<div class="challenge-desc">Повторите 3 сложных слова или ошибки из прошлых уроков — бесплатно и без списания жизней.</div>' +
-        '<button type="button" id="mStartErrEnergy" class="btn3d blue full">Повторить 3 слова (+4 ⚡)</button>' +
+        '<button type="button" id="mStartErrEnergy" class="btn3d blue full"' + (locked ? ' disabled' : '') + '>' + (locked ? 'Лимит ' + ENERGY_BONUS_CAP_24H + '/' + ENERGY_BONUS_CAP_24H + ' ⚡ за 24 ч' : 'Повторить 3 слова (+' + ENERGY_DRILL_GAIN + ' ⚡)') + '</button>' +
       '</div>' +
       '<div class="modal-actions"><button type="button" id="mCloseEnergy" class="btn3d full">Закрыть</button></div>'
     );
-    $('mStartBlitz').onclick = function () { closeModal(); startEnergyBlitz(); };
-    $('mStartErrEnergy').onclick = function () { closeModal(); startEnergyMistakeDrill(); };
+    $('mStartBlitz').onclick = function () { if (locked) return; closeModal(); startEnergyBlitz(); };
+    $('mStartErrEnergy').onclick = function () { if (locked) return; closeModal(); startEnergyMistakeDrill(); };
     $('mCloseEnergy').onclick = closeModal;
   }
 
@@ -938,10 +973,10 @@
     var html = '<div class="card">' +
       '<div class="hero-snake">' + snakeImg(mistakesCount ? 'oops' : 'happy', 64, true) +
         '<div><h2 class="snake-scale-text" style="margin:0">Работа над ошибками</h2><p class="muted" style="margin:4px 0 0">' +
-        (mistakesCount ? 'Накопилось ' + mistakesCount + ' сложных заданий. Повторение бесплатно (0 ⚡) и заряжает +4 ⚡!' : 'Ошибок пока нет — можно повторить слова (+4 ⚡) или пройти испытание за ❤️ жизнь.') +
+        (mistakesCount ? 'Накопилось ' + mistakesCount + ' сложных заданий. Повторение бесплатно (0 ⚡) и заряжает +' + ENERGY_DRILL_GAIN + ' ⚡ (лимит ' + ENERGY_BONUS_CAP_24H + ' ⚡/24 ч)!' : 'Ошибок пока нет — можно повторить слова (+' + ENERGY_DRILL_GAIN + ' ⚡) или пройти испытание за ❤️ жизнь.') +
         '</p></div></div>' +
       '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
-        '<button type="button" id="revEnergyBtn" class="btn3d green" style="flex:1">⚡ Повторить слова (+4 ⚡)</button>' +
+        '<button type="button" id="revEnergyBtn" class="btn3d green" style="flex:1">⚡ Повторить слова (+' + ENERGY_DRILL_GAIN + ' ⚡)</button>' +
         '<button type="button" id="revHeartBtn" class="btn3d blue" style="flex:1">❤️ Восстановить жизнь</button>' +
       '</div>' +
     '</div>';
@@ -1141,6 +1176,7 @@
           '<button type="button" id="profThemeBtn" class="btn3d full">' + (state.theme === 'dark' ? '☀️ Светлая тема' : '🌙 Тёмная тема') + '</button>' +
           '<button type="button" id="profSoundBtn" class="btn3d full">' + (state.soundOn ? '🔊 Звуки включены' : '🔇 Звуки выключены') + '</button>' +
           '<button type="button" id="profResetBtn" class="btn3d coral full">Сбросить прогресс текущего профиля</button>' +
+          (sess && !sess.isGuest ? '<button type="button" id="profDeleteDeviceBtn" class="btn3d coral full">Удалить профиль с этого устройства</button>' : '') +
         '</div>' +
       '</div>';
 
@@ -1182,6 +1218,26 @@
     $('profTestBtn').onclick = startPlacementTest;
     $('profThemeBtn').onclick = function () { state.theme = state.theme === 'dark' ? 'light' : 'dark'; saveState(); applyTheme(); renderProfile(); };
     $('profSoundBtn').onclick = function () { state.soundOn = !state.soundOn; saveState(); renderProfile(); };
+    if ($('profDeleteDeviceBtn') && sess && !sess.isGuest) {
+      $('profDeleteDeviceBtn').onclick = function () {
+        openModal(
+          '<div class="hero-snake">' + snakeImg('oops', 60, true) +
+            '<div><h2 class="snake-scale-text" style="margin:0">Удалить профиль «' + esc(sess.displayName) + '» с этого устройства?</h2>' +
+            '<p class="muted" style="margin:4px 0 0;font-size:.86rem">Ник и локальный прогресс будут полностью удалены из этого браузера, а приложение перейдёт в гостевой режим.</p></div></div>' +
+          '<div class="modal-actions">' +
+            '<button type="button" id="mDoDelDevice" class="btn3d coral full">Удалить с этого устройства</button>' +
+            '<button type="button" id="mNoDelDevice" class="btn3d full">Отмена</button>' +
+          '</div>'
+        );
+        $('mDoDelDevice').onclick = function () {
+          if (AUTH && AUTH.forgetProfile) AUTH.forgetProfile(sess.accountId);
+          closeModal();
+          state = loadState();
+          applyTheme(); renderTopbar(); renderProfile();
+        };
+        $('mNoDelDevice').onclick = closeModal;
+      };
+    }
     $('profResetBtn').onclick = function () {
       openModal(
         '<div class="hero-snake">' + snakeImg('oops', 64, true) + '<div><h2 class="snake-scale-text">Сбросить прогресс?</h2><p class="muted" style="margin:4px 0 0">Уроки, словарь и очки текущего профиля будут очищены.</p></div></div>' +
@@ -1265,6 +1321,7 @@
   }
 
   function startEnergyMistakeDrill() {
+    if (bonusEnergyUsed24h() >= ENERGY_BONUS_CAP_24H) { openEnergyModal(0); return; }
     var pool = [];
     if (state.mistakes.length) pool = state.mistakes.slice(0, 3);
     if (pool.length < 3) {
@@ -1278,6 +1335,7 @@
   }
 
   function startEnergyBlitz() {
+    if (bonusEnergyUsed24h() >= ENERGY_BONUS_CAP_24H) { openEnergyModal(0); return; }
     var words = [];
     DATA.UNITS.forEach(function (u) { (u.words || []).forEach(function (w) { words.push(w); }); });
     var picked = shuffle(words).slice(0, 5);
@@ -1300,12 +1358,13 @@
   function finishBlitz() {
     clearQuestionTimer();
     var ok = session && session.correct >= 4;
-    if (ok) addEnergy(5);
+    var gained = ok ? grantBonusEnergy(ENERGY_BLITZ_GAIN) : 0;
     chime(ok);
     openModal(
       '<div style="text-align:center">' + snakeImg(ok ? 'happy' : 'oops', 92, true) +
-      '<h2 class="snake-scale-text" style="margin-top:6px">' + (ok ? 'Блиц пройден! +5 ⚡' : 'Немного не хватило') + '</h2>' +
-      '<p class="muted">Верных ответов: <b>' + (session ? session.correct : 0) + ' из 5</b>' + (ok ? '. Энергия пополнена!' : '. Для +5 ⚡ нужно минимум 4 верных за 30 секунд.') + '</p></div>' +
+      '<h2 class="snake-scale-text" style="margin-top:6px">' + (ok ? ('Блиц пройден!' + (gained ? ' +' + gained + ' ⚡' : '')) : 'Немного не хватило') + '</h2>' +
+      '<p class="muted">Верных ответов: <b>' + (session ? session.correct : 0) + ' из 5</b>' +
+        (ok ? (gained ? '. Энергия пополнена (за 24 ч: ' + bonusEnergyUsed24h() + ' / ' + ENERGY_BONUS_CAP_24H + ' ⚡).' : '. Суточный лимит доп. энергии (' + ENERGY_BONUS_CAP_24H + ' ⚡) исчерпан.') : '. Для +' + ENERGY_BLITZ_GAIN + ' ⚡ нужно минимум 4 верных за 30 секунд.') + '</p></div>' +
       '<div class="modal-actions"><button type="button" id="mBlitzDone" class="btn3d green full">Готово</button></div>'
     );
     $('mBlitzDone').onclick = function () { closeModal(); closeLesson(); };
@@ -1698,7 +1757,7 @@
   function finishLesson() {
     clearQuestionTimer();
     if (session.kind === 'energy-drill') {
-      addEnergy(4);
+      var gained = grantBonusEnergy(ENERGY_DRILL_GAIN);
       state.mistakes = state.mistakes.slice(3);
       state.xp += 15;
       bumpStreak();
@@ -1707,8 +1766,8 @@
       chime(true);
       openModal(
         '<div style="text-align:center">' + snakeImg('happy', 96, true) +
-        '<h2 class="snake-scale-text" style="margin-top:8px">Повторение завершено! +4 ⚡</h2>' +
-        '<p class="muted">Слова закреплены, энергия пополнена (+15 XP).</p></div>' +
+        '<h2 class="snake-scale-text" style="margin-top:8px">Повторение завершено!' + (gained ? ' +' + gained + ' ⚡' : '') + '</h2>' +
+        '<p class="muted">Слова закреплены (+15 XP). ' + (gained ? 'Доп. энергия за 24 ч: ' + bonusEnergyUsed24h() + ' / ' + ENERGY_BONUS_CAP_24H + ' ⚡.' : 'Суточный лимит доп. энергии (' + ENERGY_BONUS_CAP_24H + ' ⚡) исчерпан.') + '</p></div>' +
         '<div class="modal-actions"><button type="button" id="mDrillDone" class="btn3d green full">Продолжить</button></div>'
       );
       $('mDrillDone').onclick = function () { closeModal(); closeLesson(); showView(currentView); };
