@@ -1,0 +1,12 @@
+{
+  "name": "LingoQuest — Игровой английский A0–B1",
+  "short_name": "LingoQuest",
+  "description": "Игровой тренажёр английского языка с нуля до B1 с адаптивным тестом уровня",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#131A22",
+  "theme_color": "#22C55E",
+  "icons": [
+    { "src": "./icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}
