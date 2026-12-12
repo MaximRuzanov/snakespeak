@@ -1,8 +1,13 @@
 name = "snakespeak-sync"
 main = "sync-worker.js"
 compatibility_date = "2026-01-01"
+workers_dev = true
 
-# После создания KV namespace (wrangler kv namespace create SNAKESPEAK_KV) вставьте id сюда:
-# [[kv_namespaces]]
-# binding = "SNAKESPEAK_KV"
-# id = "<KV_NAMESPACE_ID>"
+# Развёрнуто: https://snakespeak-sync.maximruzanov.workers.dev
+# KV namespace SNAKESPEAK_KV (id — не секрет, это просто идентификатор хранилища)
+[[kv_namespaces]]
+binding = "SNAKESPEAK_KV"
+id = "e5089cfc94d54347b3d36e2a44b64ef5"
+
+# Секрет SYNC_PEPPER хранится ТОЛЬКО в Cloudflare (Worker secret), в git его нет.
+# Ротация: wrangler secret put SYNC_PEPPER  (внимание: после смены все пароли/ключи в KV станут недействительны)

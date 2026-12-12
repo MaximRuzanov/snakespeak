@@ -1,4 +1,5 @@
-/* SnakeSpeak v2.3 (?v=11) — Вход «Ник + пароль» без ПДн:
+/* SnakeSpeak v2.4 (?v=13) — облачная синхронизация Zero-PII (Cloudflare Workers + KV, DEK AES-256-GCM).
+   SnakeSpeak v2.3 (?v=11) — Вход «Ник + пароль» без ПДн:
    - строго 1 локальный профиль на браузер/устройство;
    - Recovery Key (SNAKE-XXXX-XXXX-XXXX-XXXX) с двойной обёрткой DEK (PBKDF2 + AES-256-GCM);
    - чистый уникальный ник с нейтральным отказом (anti-enumeration), предложениями и rate-limit;
@@ -8,7 +9,7 @@ window.SnakeAuth = (function () {
   var SESSION_KEY = 'snakespeak_session_v1';
   var CLOUD_URL_KEY = 'snakespeak_cloud_url_v1';
   var RL_KEY = 'snakespeak_auth_rl_v1';
-  var DEFAULT_SYNC_URL = '';
+  var DEFAULT_SYNC_URL = 'https://snakespeak-sync.maximruzanov.workers.dev';
 
   var RL_MAX = 5;
   var RL_WINDOW_MS = 60 * 1000;
@@ -210,7 +211,47 @@ window.SnakeAuth = (function () {
     } catch (e) {}
   }
 
-  var activeCrypto = null;
+  var activeCrypto = null; // { accountId, authHash, dekKey, displayName }
+
+  async function importDek(dekB64) {
+    return crypto.subtle.importKey('raw', b64d(dekB64), { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+  }
+
+  // После перезагрузки страницы восстанавливаем ключ синхронизации из локальной записи профиля
+  async function restoreActiveCrypto() {
+    if (activeCrypto) return activeCrypto;
+    var sess = getSession();
+    if (!sess || !sess.accountId || sess.isGuest) return null;
+    var e = loadAccounts()[sess.accountId];
+    if (!e || !e.cloudDek || !e.authHash) return null;
+    try {
+      activeCrypto = { accountId: sess.accountId, authHash: e.authHash, dekKey: await importDek(e.cloudDek), displayName: e.displayName };
+    } catch (err) { activeCrypto = null; }
+    return activeCrypto;
+  }
+
+  function neutralNickErr(display) {
+    recordFailedAttempt('register');
+    return makeErr('Этот ник недоступен — выберите другой', 'NICK_UNAVAILABLE', { suggestions: suggestNicks(display) });
+  }
+  function localLimitErr() {
+    return makeErr('На этом устройстве уже сохранён другой профиль. Войдите в него или сначала удалите его с этого устройства в разделе «Профиль».', 'LOCAL_LIMIT');
+  }
+  function assertLocalSlot(accountId) {
+    var acc = loadAccounts();
+    var ids = Object.keys(acc);
+    if (ids.length >= 1 && !acc[accountId]) throw localLimitErr();
+  }
+  function storeAccount(accountId, fields) {
+    var acc = loadAccounts();
+    acc[accountId] = Object.assign(acc[accountId] || {}, fields, { updatedAt: Date.now() });
+    saveAccounts(acc);
+    return acc[accountId];
+  }
+  function activate(accountId, authHash, dekKey, displayName) {
+    activeCrypto = dekKey ? { accountId: accountId, authHash: authHash, dekKey: dekKey, displayName: displayName } : null;
+    setSession({ accountId: accountId, displayName: displayName, isGuest: false });
+  }
 
   async function registerOrLogin(nick, password, mode, fallbackState) {
     var bucket = mode === 'register' ? 'register' : 'login';
@@ -232,89 +273,122 @@ window.SnakeAuth = (function () {
         );
       }
       // Единый нейтральный отказ для зарезервированных и занятых ников (anti-enumeration)
-      if (isReservedNick(v.clean)) {
-        recordFailedAttempt('register');
-        throw makeErr('Этот ник недоступен — выберите другой', 'NICK_UNAVAILABLE', { suggestions: suggestNicks(v.display) });
-      }
+      if (isReservedNick(v.clean)) throw neutralNickErr(v.display);
     }
 
     var keys = await deriveKeys(v.clean, password);
     var existing = acc[keys.accountId];
     var syncUrl = getSyncUrl();
 
-    // 1. Облачная синхронизация (если подключён Worker)
-    if (syncUrl) {
-      try {
-        var r = await fetch(syncUrl + '/sync/' + keys.accountId, {
-          method: 'GET',
-          headers: { 'X-Auth-Proof': keys.authHash }
-        });
-        if (r.status === 200) {
-          if (mode === 'register') {
-            recordFailedAttempt('register');
-            throw makeErr('Этот ник недоступен — выберите другой', 'NICK_UNAVAILABLE', { suggestions: suggestNicks(v.display) });
-          }
-          var data = await r.json();
-          if (data && data.blob) {
-            var cloudState = await decryptJson(keys.aesKey, data.blob);
-            acc[keys.accountId] = Object.assign(existing || {}, { displayName: v.display, authHash: keys.authHash, updatedAt: Date.now() });
-            saveAccounts(acc);
-            clearRateLimit(bucket);
-            activeCrypto = { accountId: keys.accountId, authHash: keys.authHash, aesKey: keys.aesKey, displayName: v.display };
-            setSession({ accountId: keys.accountId, displayName: v.display, isGuest: false });
-            return { state: cloudState, source: 'cloud', displayName: v.display };
-          }
-        } else if (r.status === 401) {
-          recordFailedAttempt(bucket);
-          if (mode === 'register') {
-            throw makeErr('Этот ник недоступен — выберите другой', 'NICK_UNAVAILABLE', { suggestions: suggestNicks(v.display) });
-          }
-          throw new Error('Неверный ник или пароль');
-        } else if (r.status === 429) {
-          throw new Error('Слишком много попыток. Подождите 15 минут.');
-        }
-      } catch (err) {
-        if (err && (err.code === 'NICK_UNAVAILABLE' || /Неверный ник|Слишком много/.test(err.message))) throw err;
-      }
-    }
-
+    // ---------- Регистрация: DEK + две обёртки, создание записи в облаке (X-Create) ----------
     if (mode === 'register') {
-      if (existing) {
-        recordFailedAttempt('register');
-        throw makeErr('Этот ник недоступен — выберите другой', 'NICK_UNAVAILABLE', { suggestions: suggestNicks(v.display) });
-      }
-      var dekB64 = b64e(crypto.getRandomValues(new Uint8Array(32)));
+      if (existing) throw neutralNickErr(v.display);
+      var rawDek = crypto.getRandomValues(new Uint8Array(32));
+      var dekB64 = b64e(rawDek);
+      var dekKey = await importDek(dekB64);
       var recoveryKey = generateRecoveryKey();
       var recKeys = await deriveRecoveryKeys(v.clean, recoveryKey);
       var wrappedByPass = await encryptJson(keys.aesKey, { dek: dekB64 });
       var wrappedByRecovery = await encryptJson(recKeys.recAesKey, { dek: dekB64 });
+      var cloudOk = false;
 
-      acc[keys.accountId] = {
+      if (syncUrl) {
+        var resp = null;
+        try {
+          resp = await fetch(syncUrl + '/sync/' + keys.accountId, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json', 'X-Auth-Proof': keys.authHash, 'X-Create': '1' },
+            body: JSON.stringify({
+              blob: await encryptJson(dekKey, fallbackState),
+              wrappedByPass: wrappedByPass,
+              wrappedByRecovery: wrappedByRecovery,
+              recoveryProof: recKeys.recoveryHash,
+              displayName: v.display
+            })
+          });
+        } catch (netErr) { resp = null; } // нет сети — создадим локально и досинхронизируем позже
+        if (resp) {
+          if (resp.status === 409 || resp.status === 401) throw neutralNickErr(v.display);
+          if (resp.status === 429) throw makeErr('Слишком много попыток. Подождите 15 минут.', 'RATE_LIMIT');
+          cloudOk = resp.ok;
+        }
+      }
+
+      storeAccount(keys.accountId, {
         displayName: v.display,
         authHash: keys.authHash,
         recoveryHash: recKeys.recoveryHash,
         wrappedByPass: wrappedByPass,
         wrappedByRecovery: wrappedByRecovery,
-        updatedAt: Date.now()
-      };
-      saveAccounts(acc);
+        cloudDek: dekB64,
+        cloudPending: !!syncUrl && !cloudOk
+      });
       clearRateLimit('register');
-      activeCrypto = { accountId: keys.accountId, authHash: keys.authHash, aesKey: keys.aesKey, displayName: v.display };
-      setSession({ accountId: keys.accountId, displayName: v.display, isGuest: false });
+      activate(keys.accountId, keys.authHash, dekKey, v.display);
       saveProfileState(keys.accountId, fallbackState);
-      if (syncUrl) pushToCloud(fallbackState);
-      return { state: fallbackState, source: 'created', displayName: v.display, recoveryKey: recoveryKey };
+      return { state: fallbackState, source: 'created', displayName: v.display, recoveryKey: recoveryKey, cloud: cloudOk };
     }
 
-    // 2. Вход в локальный профиль — единая ошибка входа (CISO)
+    // ---------- Вход: сначала облако (работает на любом новом устройстве) ----------
+    if (accIds.length >= 1 && !existing) throw localLimitErr();
+
+    if (syncUrl) {
+      var r = null;
+      try {
+        r = await fetch(syncUrl + '/sync/' + keys.accountId, { method: 'GET', headers: { 'X-Auth-Proof': keys.authHash } });
+      } catch (netErr) { r = null; }
+      if (r && r.status === 200) {
+        var data = await r.json();
+        var cloudDekB64, cloudState;
+        try {
+          cloudDekB64 = (await decryptJson(keys.aesKey, data.wrappedByPass)).dek;
+          var cloudDekKey = await importDek(cloudDekB64);
+          cloudState = await decryptJson(cloudDekKey, data.blob);
+        } catch (e) {
+          recordFailedAttempt('login');
+          throw new Error('Неверный ник или пароль');
+        }
+        assertLocalSlot(keys.accountId);
+        var dn = data.displayName || (existing && existing.displayName) || v.display;
+        storeAccount(keys.accountId, {
+          displayName: dn,
+          authHash: keys.authHash,
+          wrappedByPass: data.wrappedByPass,
+          wrappedByRecovery: data.wrappedByRecovery,
+          cloudDek: cloudDekB64,
+          cloudPending: false
+        });
+        saveProfileState(keys.accountId, cloudState);
+        clearRateLimit('login');
+        activate(keys.accountId, keys.authHash, cloudDekKey, dn);
+        return { state: cloudState, source: 'cloud', displayName: dn };
+      }
+      if (r && r.status === 429) throw makeErr('Слишком много попыток. Подождите 15 минут.', 'RATE_LIMIT');
+      if (r && r.status === 401 && !(existing && existing.authHash === keys.authHash)) {
+        recordFailedAttempt('login');
+        throw new Error('Неверный ник или пароль');
+      }
+      // 401 при совпадающем локальном профиле = профиль создан до облака → вход локально и перенос в облако
+    }
+
+    // ---------- Локальный вход (офлайн или миграция профиля, созданного до облака) ----------
     if (!existing || existing.authHash !== keys.authHash) {
       recordFailedAttempt('login');
       throw new Error('Неверный ник или пароль');
     }
     clearRateLimit('login');
-    activeCrypto = { accountId: keys.accountId, authHash: keys.authHash, aesKey: keys.aesKey, displayName: existing.displayName };
-    setSession({ accountId: keys.accountId, displayName: existing.displayName, isGuest: false });
-    return { state: loadProfileState(keys.accountId) || fallbackState, source: 'local', displayName: existing.displayName };
+    var localDekKey = null;
+    try {
+      if (!existing.cloudDek && existing.wrappedByPass) {
+        var legacyDek = (await decryptJson(keys.aesKey, existing.wrappedByPass)).dek;
+        existing = storeAccount(keys.accountId, { cloudDek: legacyDek, cloudPending: !!syncUrl });
+      }
+      if (existing.cloudDek) localDekKey = await importDek(existing.cloudDek);
+    } catch (e) { localDekKey = null; }
+    activate(keys.accountId, keys.authHash, localDekKey, existing.displayName);
+    var localState = loadProfileState(keys.accountId) || fallbackState;
+    if (syncUrl && existing.cloudPending && localDekKey) pushToCloud(localState, true);
+    return { state: localState, source: 'local', displayName: existing.displayName };
   }
 
   async function resetPasswordWithRecovery(nick, recoveryKey, newPassword) {
@@ -331,15 +405,67 @@ window.SnakeAuth = (function () {
     }
 
     var accountId = await deriveAccountId(v.clean);
+    assertLocalSlot(accountId);
     var acc = loadAccounts();
     var existing = acc[accountId];
     var recKeys = await deriveRecoveryKeys(v.clean, normRec);
+    var syncUrl = getSyncUrl();
+    var localRecOk = !!(existing && existing.recoveryHash && existing.recoveryHash === recKeys.recoveryHash && existing.wrappedByRecovery);
 
-    if (!existing || !existing.recoveryHash || existing.recoveryHash !== recKeys.recoveryHash || !existing.wrappedByRecovery) {
+    // ---------- Облачное восстановление (работает на любом устройстве) ----------
+    if (syncUrl) {
+      var r = null;
+      try {
+        r = await fetch(syncUrl + '/recover/' + accountId, { method: 'GET', headers: { 'X-Recovery-Proof': recKeys.recoveryHash } });
+      } catch (netErr) { r = null; }
+      if (r && r.status === 200) {
+        var data = await r.json();
+        var dekB64;
+        try { dekB64 = (await decryptJson(recKeys.recAesKey, data.wrappedByRecovery)).dek; }
+        catch (e) { recordFailedAttempt('recovery'); throw new Error('Неверный ник или ключ восстановления'); }
+        var newKeys = await deriveKeys(v.clean, newPassword);
+        var newWrappedByPass = await encryptJson(newKeys.aesKey, { dek: dekB64 });
+        var pr = await fetch(syncUrl + '/recover/' + accountId, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Recovery-Proof': recKeys.recoveryHash },
+          body: JSON.stringify({ newProof: newKeys.authHash, wrappedByPass: newWrappedByPass })
+        });
+        if (!pr.ok) {
+          if (pr.status === 429) throw makeErr('Слишком много попыток. Подождите 15 минут.', 'RATE_LIMIT');
+          recordFailedAttempt('recovery');
+          throw new Error('Неверный ник или ключ восстановления');
+        }
+        var pdata = await pr.json();
+        var dekKey = await importDek(dekB64);
+        var cloudState = await decryptJson(dekKey, pdata.blob || data.blob);
+        var dn = pdata.displayName || data.displayName || (existing && existing.displayName) || v.display;
+        storeAccount(accountId, {
+          displayName: dn,
+          authHash: newKeys.authHash,
+          recoveryHash: recKeys.recoveryHash,
+          wrappedByPass: newWrappedByPass,
+          wrappedByRecovery: data.wrappedByRecovery,
+          cloudDek: dekB64,
+          cloudPending: false
+        });
+        saveProfileState(accountId, cloudState);
+        clearRateLimit('recovery');
+        clearRateLimit('login');
+        activate(accountId, newKeys.authHash, dekKey, dn);
+        return { state: cloudState, displayName: dn, source: 'recovered' };
+      }
+      if (r && r.status === 429) throw makeErr('Слишком много попыток. Подождите 15 минут.', 'RATE_LIMIT');
+      if (r && r.status === 401 && !localRecOk) {
+        recordFailedAttempt('recovery');
+        throw new Error('Неверный ник или ключ восстановления');
+      }
+    }
+
+    // ---------- Локальное восстановление (офлайн / профиль ещё не в облаке) ----------
+    if (!localRecOk) {
       recordFailedAttempt('recovery');
       throw new Error('Неверный ник или ключ восстановления');
     }
-
     var unwrapped;
     try {
       unwrapped = await decryptJson(recKeys.recAesKey, existing.wrappedByRecovery);
@@ -347,20 +473,12 @@ window.SnakeAuth = (function () {
       recordFailedAttempt('recovery');
       throw new Error('Неверный ник или ключ восстановления');
     }
-
-    var newKeys = await deriveKeys(v.clean, newPassword);
-    var newWrappedByPass = await encryptJson(newKeys.aesKey, { dek: unwrapped.dek });
-
-    existing.authHash = newKeys.authHash;
-    existing.wrappedByPass = newWrappedByPass;
-    existing.updatedAt = Date.now();
-    acc[accountId] = existing;
-    saveAccounts(acc);
+    var nk = await deriveKeys(v.clean, newPassword);
+    var nWrapped = await encryptJson(nk.aesKey, { dek: unwrapped.dek });
+    existing = storeAccount(accountId, { authHash: nk.authHash, wrappedByPass: nWrapped, cloudDek: unwrapped.dek });
     clearRateLimit('recovery');
     clearRateLimit('login');
-
-    activeCrypto = { accountId: accountId, authHash: newKeys.authHash, aesKey: newKeys.aesKey, displayName: existing.displayName };
-    setSession({ accountId: accountId, displayName: existing.displayName, isGuest: false });
+    activate(accountId, nk.authHash, await importDek(unwrapped.dek), existing.displayName);
     return { state: loadProfileState(accountId), displayName: existing.displayName, source: 'recovered' };
   }
 
@@ -384,20 +502,60 @@ window.SnakeAuth = (function () {
   }
 
   var syncTimer = null;
-  function pushToCloud(st) {
-    var url = getSyncUrl();
-    if (!url || !activeCrypto) return;
+  var pendingState = null;
+  // Шифруем прогресс ключом DEK и отправляем в облако: короткий debounce (~400 мс) или сразу (immediate)
+  function pushToCloud(st, immediate) {
+    if (!getSyncUrl() || !st) return Promise.resolve(false);
+    pendingState = st;
     clearTimeout(syncTimer);
-    syncTimer = setTimeout(async function () {
-      try {
-        var blob = await encryptJson(activeCrypto.aesKey, st);
-        await fetch(url + '/sync/' + activeCrypto.accountId, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json', 'X-Auth-Proof': activeCrypto.authHash },
-          body: JSON.stringify({ blob: blob, updatedAt: Date.now() })
-        });
-      } catch (e) {}
-    }, 1200);
+    if (immediate) return flushCloud();
+    return new Promise(function (resolve) {
+      syncTimer = setTimeout(function () { flushCloud().then(resolve); }, 400);
+    });
+  }
+  async function flushCloud() {
+    var st = pendingState;
+    pendingState = null;
+    var url = getSyncUrl();
+    if (!st || !url) return false;
+    var ac = await restoreActiveCrypto();
+    if (!ac) return false;
+    try {
+      var entry = loadAccounts()[ac.accountId] || {};
+      var body = { blob: await encryptJson(ac.dekKey, st) };
+      if (entry.cloudPending && entry.wrappedByPass && entry.wrappedByRecovery && entry.recoveryHash) {
+        body.wrappedByPass = entry.wrappedByPass;
+        body.wrappedByRecovery = entry.wrappedByRecovery;
+        body.recoveryProof = entry.recoveryHash;
+        body.displayName = entry.displayName;
+      }
+      var r = await fetch(url + '/sync/' + ac.accountId, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', 'X-Auth-Proof': ac.authHash },
+        body: JSON.stringify(body)
+      });
+      if (r.ok && entry.cloudPending) storeAccount(ac.accountId, { cloudPending: false });
+      return r.ok;
+    } catch (e) { return false; }
+  }
+  // Немедленно отправить отложенные изменения (при уходе со страницы)
+  try {
+    window.addEventListener('pagehide', function () { if (pendingState) { clearTimeout(syncTimer); flushCloud(); } });
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'hidden' && pendingState) { clearTimeout(syncTimer); flushCloud(); }
+    });
+  } catch (e) {}
+
+  // Удалить профиль из облака (нужны ник + текущий пароль)
+  async function deleteCloudProfile(nick, password) {
+    var url = getSyncUrl();
+    if (!url) return false;
+    var v = validateNick(nick);
+    if (!v.ok) throw new Error(v.msg);
+    var keys = await deriveKeys(v.clean, password);
+    var r = await fetch(url + '/sync/' + keys.accountId, { method: 'DELETE', headers: { 'X-Auth-Proof': keys.authHash } });
+    if (r.status === 401) throw new Error('Неверный ник или пароль');
+    return r.ok;
   }
 
   async function exportTransferCode(nick, password, st) {
@@ -429,8 +587,9 @@ window.SnakeAuth = (function () {
     acc[keys.accountId] = Object.assign(acc[keys.accountId] || {}, { displayName: dec.n, authHash: keys.authHash, updatedAt: Date.now() });
     saveAccounts(acc);
     saveProfileState(keys.accountId, dec.s);
-    activeCrypto = { accountId: keys.accountId, authHash: keys.authHash, aesKey: keys.aesKey, displayName: dec.n };
+    activeCrypto = null;
     setSession({ accountId: keys.accountId, displayName: dec.n, isGuest: false });
+    await restoreActiveCrypto();
     return { displayName: dec.n, accountId: keys.accountId, state: dec.s };
   }
 
@@ -464,6 +623,7 @@ window.SnakeAuth = (function () {
     loadProfileState: loadProfileState,
     saveProfileState: saveProfileState,
     pushToCloud: pushToCloud,
+    deleteCloudProfile: deleteCloudProfile,
     exportTransferCode: exportTransferCode,
     importTransferCode: importTransferCode,
     logout: logout,
