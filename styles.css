@@ -879,18 +879,44 @@ button.node-tag:active { transform: translateY(1px); }
   font-weight: 600;
   line-height: 1.35;
 }
+.profile-chip-label {
+  margin-top: 10px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--muted);
+}
 .profile-chip-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
-.profile-chip {
-  padding: 5px 10px;
+.profile-chip-wrap {
+  display: inline-flex;
+  align-items: center;
   border-radius: 999px;
   border: 1.5px solid var(--border);
   background: var(--bg-soft);
+  overflow: hidden;
+}
+.profile-chip {
+  padding: 5px 9px 5px 10px;
+  border: none;
+  background: transparent;
   color: var(--ink);
   font-size: 0.8rem;
   font-weight: 800;
   cursor: pointer;
   font-family: inherit;
 }
+.profile-chip-del {
+  padding: 4px 8px 4px 6px;
+  border: none;
+  border-left: 1px solid var(--border);
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.92rem;
+  font-weight: 900;
+  line-height: 1;
+  cursor: pointer;
+  font-family: inherit;
+}
+.profile-chip-del:hover { color: var(--coral); background: rgba(255, 75, 75, 0.12); }
 .profile-chip.is-cur { border-color: var(--green); color: var(--green-ink); }
 .cost-tag {
   display: inline-flex;

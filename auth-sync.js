@@ -227,6 +227,19 @@ window.SnakeAuth = (function () {
     setSession(null);
   }
 
+  function forgetProfile(accountId) {
+    if (!accountId) return false;
+    var acc = loadAccounts();
+    if (acc[accountId]) {
+      delete acc[accountId];
+      saveAccounts(acc);
+    }
+    try { localStorage.removeItem(storageKeyFor(accountId)); } catch (e) {}
+    var cur = getSession();
+    if (cur && cur.accountId === accountId) logout();
+    return true;
+  }
+
   return {
     validateNick: validateNick,
     listProfiles: listProfiles,
@@ -239,6 +252,7 @@ window.SnakeAuth = (function () {
     exportTransferCode: exportTransferCode,
     importTransferCode: importTransferCode,
     logout: logout,
+    forgetProfile: forgetProfile,
     getSyncUrl: getSyncUrl,
     setSyncUrl: setSyncUrl
   };

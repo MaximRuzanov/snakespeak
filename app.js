@@ -8,8 +8,8 @@
   var AUTH = window.SnakeAuth;
   var LEVEL_ORDER = ['A0', 'A1', 'A2', 'B1'];
 
-  var ENERGY_MAX = 20;
-  var ENERGY_REGEN_MS = 60 * 1000;          // +1 ⚡ каждую минуту
+  var ENERGY_MAX = 35;
+  var ENERGY_REGEN_MS = 2 * 60 * 1000;      // +1 ⚡ раз в 2 минуты
   var HEARTS_MAX = 5;
   var HEART_REGEN_MS = 60 * 60 * 1000;      // +1 ❤️ каждый час
   var HEART_CAP_24H = 5;                    // макс 5 ❤️ ручным восстановлением за 24 ч
@@ -322,7 +322,7 @@
     openModal(
       '<div class="hero-snake">' + snakeImg('idle', 64, true) +
         '<div><h2 class="snake-scale-text" style="margin:0">Энергия: ' + state.energy + ' / ' + ENERGY_MAX + ' ⚡</h2>' +
-        '<p class="muted" style="margin:3px 0 0;font-size:.86rem">Восстанавливается само: +1 ⚡ в минуту (' + (state.energy < ENERGY_MAX ? 'следующая через ' + nextIn : 'максимум') + ')</p></div></div>' +
+        '<p class="muted" style="margin:3px 0 0;font-size:.86rem">Восстанавливается само: +1 ⚡ раз в 2 минуты (' + (state.energy < ENERGY_MAX ? 'следующая через ' + nextIn : 'максимум') + ')</p></div></div>' +
       warn +
       '<div class="challenge-card">' +
         '<div class="challenge-top"><span class="challenge-title">⚡ Блиц змейки</span><span class="cost-tag">+5 ⚡</span></div>' +
@@ -1113,8 +1113,11 @@
             '<button type="button" id="profRegBtn" class="btn3d blue sm">Создать профиль</button>' +
             '<button type="button" id="profTransferBtn" class="btn3d sm">🔑 Вставить код</button>' +
           '</div>' +
-          (profiles.length ? '<div class="profile-chip-row">' + profiles.map(function (p) {
-            return '<button type="button" class="profile-chip" data-pchip="' + esc(p.displayName) + '">👤 ' + esc(p.displayName) + '</button>';
+          (profiles.length ? '<div class="profile-chip-label">Профили в этом браузере (видны только на этом устройстве):</div><div class="profile-chip-row">' + profiles.map(function (p) {
+            return '<span class="profile-chip-wrap">' +
+              '<button type="button" class="profile-chip" data-pchip="' + esc(p.displayName) + '" title="Войти по паролю">👤 ' + esc(p.displayName) + '</button>' +
+              '<button type="button" class="profile-chip-del" data-pdel="' + esc(p.id) + '" data-pname="' + esc(p.displayName) + '" title="Забыть на этом устройстве" aria-label="Забыть профиль ' + esc(p.displayName) + ' на этом устройстве">×</button>' +
+            '</span>';
           }).join('') + '</div>' : '') +
         '</div>';
 
@@ -1125,7 +1128,7 @@
         '<div class="grid-2">' +
           '<div class="stat-box"><span class="stat-val" style="color:var(--blue)">' + state.level + '</span><span class="stat-lbl">Текущий уровень</span></div>' +
           '<div class="stat-box"><span class="stat-val" style="color:var(--green)">★ ' + state.xp + '</span><span class="stat-lbl">Очков опыта (XP)</span></div>' +
-          '<div class="stat-box"><span class="stat-val" style="color:var(--amber)">⚡ ' + state.energy + '/' + ENERGY_MAX + '</span><span class="stat-lbl">Энергия (+1/мин)</span></div>' +
+          '<div class="stat-box"><span class="stat-val" style="color:var(--amber)">⚡ ' + state.energy + '/' + ENERGY_MAX + '</span><span class="stat-lbl">Энергия (+1 / 2 мин)</span></div>' +
           '<div class="stat-box"><span class="stat-val" style="color:var(--coral)">❤️ ' + state.hearts + '/' + HEARTS_MAX + '</span><span class="stat-lbl">Жизни (+1/час)</span></div>' +
           '<div class="stat-box"><span class="stat-val">' + doneCount + ' / ' + DATA.UNITS.length + '</span><span class="stat-lbl">Блоков пути</span></div>' +
           '<div class="stat-box"><span class="stat-val">' + sitCount + ' / ' + V2.DIALOGUES.length + ' · ' + vidCount + '</span><span class="stat-lbl">Ситуации · Клипы</span></div>' +
@@ -1152,6 +1155,28 @@
     };
     el.querySelectorAll('[data-pchip]').forEach(function (c) {
       c.onclick = function () { openAuthModal('login'); setTimeout(function () { if ($('authNick')) $('authNick').value = c.getAttribute('data-pchip'); }, 20); };
+    });
+    el.querySelectorAll('[data-pdel]').forEach(function (b) {
+      b.onclick = function () {
+        var pid = b.getAttribute('data-pdel');
+        var pname = b.getAttribute('data-pname') || '';
+        openModal(
+          '<div class="hero-snake">' + snakeImg('oops', 60, true) +
+            '<div><h2 class="snake-scale-text" style="margin:0">Забыть профиль «' + esc(pname) + '»?</h2>' +
+            '<p class="muted" style="margin:4px 0 0;font-size:.86rem">Ник и локальный прогресс будут полностью удалены из этого браузера.</p></div></div>' +
+          '<div class="modal-actions">' +
+            '<button type="button" id="mDoForget" class="btn3d coral full">Удалить с этого устройства</button>' +
+            '<button type="button" id="mNoForget" class="btn3d full">Отмена</button>' +
+          '</div>'
+        );
+        $('mDoForget').onclick = function () {
+          if (AUTH && AUTH.forgetProfile) AUTH.forgetProfile(pid);
+          closeModal();
+          state = loadState();
+          applyTheme(); renderTopbar(); renderProfile();
+        };
+        $('mNoForget').onclick = closeModal;
+      };
     });
 
     $('profTestBtn').onclick = startPlacementTest;
@@ -1365,7 +1390,13 @@
   /* ---- Тест уровня (0 ⚡) ---- */
   function startPlacementTest() {
     var byLv = { A0: [], A1: [], A2: [], B1: [] };
-    DATA.PLACEMENT_BANK.forEach(function (q) { if (byLv[q.level]) byLv[q.level].push(q); });
+    if (Array.isArray(DATA.PLACEMENT_BANK)) {
+      DATA.PLACEMENT_BANK.forEach(function (q) { if (byLv[q.level]) byLv[q.level].push(q); });
+    } else if (DATA.PLACEMENT_BANK && typeof DATA.PLACEMENT_BANK === 'object') {
+      Object.keys(byLv).forEach(function (k) {
+        if (Array.isArray(DATA.PLACEMENT_BANK[k])) byLv[k] = DATA.PLACEMENT_BANK[k].slice();
+      });
+    }
     Object.keys(byLv).forEach(function (k) { byLv[k] = shuffle(byLv[k]); });
     session = { kind: 'placement', byLv: byLv, curLvIdx: 0, asked: 0, maxQ: 8, okByLv: { A0: 0, A1: 0, A2: 0, B1: 0 }, answered: false, pickedTiles: [], selected: null };
     openLessonOverlay();
