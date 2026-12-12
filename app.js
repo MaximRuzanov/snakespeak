@@ -1,4 +1,4 @@
-/* app.js — LingoQuest v1: игровой PWA-тренажёр английского (A0–B1) с белой змейкой */
+/* app.js — SnakeSpeak v1: игровой PWA-тренажёр английского (A0–B1) с белой змейкой */
 (function () {
   'use strict';
 
@@ -357,7 +357,7 @@
   function showWelcomeModal() {
     openModal(
       '<div style="text-align:center">' + snakeSVG('greet', 96) +
-      '<h2 style="margin-top:8px">Привет! Я — Ваша белая змейка в LingoQuest</h2>' +
+      '<h2 style="margin-top:8px">Привет! Я — Ваша белая змейка в SnakeSpeak</h2>' +
       '<p class="muted">Учим английский короткими игровыми уроками от <b>A0</b> до <b>B1</b>. Вы можете начать с самого начала или пройти быстрый тест — и упражнения сразу станут сложнее.</p></div>' +
       '<div class="modal-actions">' +
         '<button type="button" id="wStartZero" class="btn3d green full">🚀 Начать с нуля (A0)</button>' +

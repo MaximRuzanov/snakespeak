@@ -1,6 +1,6 @@
 {
-  "name": "LingoQuest — Игровой английский A0–B1",
-  "short_name": "LingoQuest",
+  "name": "SnakeSpeak — Игровой английский A0–B1",
+  "short_name": "SnakeSpeak",
   "description": "Игровой тренажёр английского языка с нуля до B1 с адаптивным тестом уровня",
   "start_url": "./index.html",
   "display": "standalone",

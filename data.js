@@ -1,4 +1,4 @@
-/* data.js — учебная программа LingoQuest (A0 → A1 → A2 → B1) + адаптивный банк теста уровня */
+/* data.js — учебная программа SnakeSpeak (A0 → A1 → A2 → B1) + адаптивный банк теста уровня */
 window.LQ_DATA = (function () {
   'use strict';
 
