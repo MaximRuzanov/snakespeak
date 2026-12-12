@@ -549,3 +549,357 @@ button.node-tag:active { transform: translateY(1px); }
   .nav { display: flex; flex-direction: column; }
   .nav-sep { display: block; margin-top: auto; border-top: 1px solid var(--border); margin-bottom: 10px; }
 }
+
+/* ==================== SnakeSpeak v2.3 (?v=6): 100dvh без скролла, ⚡/❤️, 10 клипов/час, Vosk-чипсы, вход без ПДн ==================== */
+.stat-pill-btn {
+  cursor: pointer;
+  font-family: inherit;
+  transition: transform .12s ease, border-color .15s ease;
+}
+.stat-pill-btn:hover { transform: translateY(-1px); border-color: var(--green); }
+.stat-pill-btn:active { transform: translateY(1px); }
+
+/* 1. Строгий 100dvh без скролла в уроках, тестах, диалогах и кино */
+.overlay {
+  position: fixed;
+  inset: 0;
+  height: 100dvh;
+  max-height: 100dvh;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  z-index: 60;
+}
+.overlay[hidden] { display: none !important; }
+.lesson-top {
+  flex: 0 0 auto;
+  width: 100%;
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 10px 14px 6px;
+  gap: 10px;
+}
+.lesson-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 8px 14px 10px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 10px;
+  overflow-y: auto;
+}
+.lesson-foot {
+  flex: 0 0 auto;
+  padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px));
+  border-top: 2px solid var(--border);
+  background: var(--card);
+}
+.foot-inner {
+  max-width: 640px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: nowrap;
+}
+.foot-inner .fb-wrap { min-width: 0; flex: 1; }
+.foot-inner .fb-title { font-size: 0.96rem; line-height: 1.25; }
+.foot-inner .fb-note { font-size: 0.84rem; margin: 2px 0 0; line-height: 1.3; }
+.foot-inner .btn3d { flex-shrink: 0; width: auto; min-width: 132px; }
+
+/* Компактные элементы внутри 100dvh урока */
+.overlay .q-title { font-size: clamp(1.06rem, 2.6vw, 1.34rem); margin: 0; line-height: 1.25; }
+.overlay .q-prompt-box { padding: 10px 12px; gap: 10px; }
+.overlay .choices { gap: 8px; }
+.overlay .choice-card { padding: 11px 12px; min-height: 46px; font-size: 0.94rem; }
+.overlay .answer-line { min-height: 50px; padding: 8px 10px; gap: 6px; }
+.overlay .tile-bank { gap: 6px; }
+.overlay .tile { padding: 8px 12px; font-size: 0.9rem; }
+.overlay .pair-btn { padding: 10px; min-height: 44px; font-size: 0.9rem; }
+
+/* 2. Голосовой диалог: 1 экран + чипсы-слова с удалением по слову */
+.dlg-compact { display: flex; flex-direction: column; gap: 8px; width: 100%; }
+.dlg-top-row { display: flex; align-items: center; gap: 10px; }
+.dlg-bubble {
+  padding: 10px 12px;
+  border-radius: 16px;
+  background: var(--card);
+  border: 2px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.dlg-en-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.dlg-en { font-weight: 900; font-size: 1rem; line-height: 1.3; }
+.dlg-ru { font-size: 0.84rem; color: var(--muted); font-weight: 600; }
+.dlg-goal {
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--bg-soft);
+  border: 1px dashed var(--border);
+  font-size: 0.86rem;
+  line-height: 1.35;
+}
+.dlg-controls-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+}
+.dlg-controls-row .mic-btn-compact { flex: 1; min-height: 46px; }
+.dlg-status-line { font-size: 0.8rem; color: var(--muted); font-weight: 700; min-height: 1.1em; }
+
+.stt-box {
+  padding: 8px 10px;
+  border-radius: 14px;
+  background: var(--card);
+  border: 2px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.stt-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 36px;
+  align-items: center;
+}
+.stt-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: var(--bg-soft);
+  border: 2px solid var(--blue);
+  color: var(--ink);
+  font-weight: 800;
+  font-size: 0.88rem;
+  cursor: pointer;
+  font-family: inherit;
+  transition: background .12s ease, transform .1s ease;
+}
+.stt-chip:hover { background: rgba(239, 68, 68, 0.14); border-color: var(--coral); }
+.stt-chip-x { font-size: 0.8rem; opacity: 0.75; }
+.stt-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.stt-toolbar-left { display: flex; gap: 6px; flex-wrap: wrap; }
+.dlg-text-wrap { display: flex; gap: 6px; }
+.dlg-text-wrap[hidden] { display: none !important; }
+.dlg-text-wrap .type-input { flex: 1; padding: 8px 10px; font-size: 0.9rem; }
+.dlg-fb {
+  padding: 8px 10px;
+  border-radius: 12px;
+  font-size: 0.85rem;
+  font-weight: 700;
+  line-height: 1.3;
+}
+.dlg-fb.is-ok { background: rgba(34, 197, 94, 0.15); border: 1px solid var(--green); color: var(--green-ink); }
+.dlg-fb.is-bad { background: rgba(239, 68, 68, 0.14); border: 1px solid var(--coral); color: var(--coral-ink); }
+
+/* 3. Витрина «Кино, мемы и песни» (10 карточек + таймер 1 час) */
+.cinema-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.cinema-timer {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: var(--card);
+  border: 2px solid var(--border);
+  font-size: 0.82rem;
+  font-weight: 800;
+  color: var(--ink);
+}
+.cinema-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+@media (max-width: 600px) { .cinema-grid { grid-template-columns: 1fr; } }
+.cinema-tile {
+  text-align: left;
+  padding: 12px;
+  border-radius: 18px;
+  background: var(--card);
+  border: 2px solid var(--border);
+  border-bottom: 4px solid var(--border-lip);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  cursor: pointer;
+  font-family: inherit;
+  color: var(--ink);
+  transition: transform .12s ease, border-color .15s ease;
+}
+.cinema-tile:hover { transform: translateY(-2px); border-color: var(--green); }
+.cinema-tile.is-done { border-color: var(--green); }
+.cinema-thumb {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #0f172a;
+}
+.cinema-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.cinema-thumb-badge {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.82);
+  color: #fff;
+  font-size: 0.72rem;
+  font-weight: 800;
+}
+.cinema-thumb-play {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: rgba(34, 197, 94, 0.94);
+  color: #052e16;
+  font-size: 0.74rem;
+  font-weight: 900;
+}
+.cinema-tile-title { font-weight: 900; font-size: 0.96rem; line-height: 1.25; }
+.cinema-tile-meta { display: flex; justify-content: space-between; align-items: center; font-size: 0.78rem; color: var(--muted); font-weight: 700; }
+
+/* Плеер клипа в полноэкранном overlay (100dvh без скролла) */
+.cinema-stage { display: flex; flex-direction: column; gap: 8px; width: 100%; }
+.cinema-video-box {
+  position: relative;
+  width: 100%;
+  max-height: 31dvh;
+  aspect-ratio: 16 / 9;
+  border-radius: 14px;
+  overflow: hidden;
+  background: #0f172a;
+  margin: 0 auto;
+}
+.cinema-video-box iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+.cinema-bar { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+.cinema-subs {
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: var(--bg-soft);
+  border: 1px solid var(--border);
+  font-size: 0.85rem;
+  line-height: 1.35;
+}
+
+/* 4. Карточки испытаний ⚡ и ❤️ */
+.challenge-card {
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: var(--bg-soft);
+  border: 2px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.challenge-card.is-locked { opacity: 0.62; }
+.challenge-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.challenge-title { font-weight: 900; font-size: 0.98rem; }
+.challenge-desc { font-size: 0.84rem; color: var(--muted); font-weight: 600; line-height: 1.35; }
+.blitz-timer {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.16);
+  border: 1px solid var(--amber);
+  color: var(--amber);
+  font-weight: 900;
+  font-size: 0.85rem;
+}
+
+/* 5. Вход «Ник + пароль» без ПДн (CISO + Дизайнер) */
+.auth-field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; }
+.auth-label { font-size: 0.82rem; font-weight: 800; color: var(--ink); }
+.auth-input {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 2px solid var(--border);
+  background: var(--bg-soft);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 0.95rem;
+  font-weight: 700;
+}
+.auth-input:focus { outline: none; border-color: var(--blue); }
+.auth-input.is-err { border-color: var(--coral); }
+.auth-hint { font-size: 0.78rem; color: var(--muted); font-weight: 600; line-height: 1.35; }
+.auth-err { font-size: 0.82rem; color: var(--coral-ink); font-weight: 800; margin-top: 2px; }
+.pw-wrap { position: relative; display: flex; align-items: center; }
+.pw-wrap .auth-input { padding-right: 44px; }
+.pw-eye {
+  position: absolute;
+  right: 6px;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  font-size: 1.1rem;
+  padding: 6px 8px;
+  color: var(--muted);
+}
+.auth-note {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: var(--bg-soft);
+  border: 1px solid var(--border);
+  font-size: 0.78rem;
+  color: var(--muted);
+  font-weight: 600;
+  line-height: 1.35;
+}
+.profile-chip-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.profile-chip {
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1.5px solid var(--border);
+  background: var(--bg-soft);
+  color: var(--ink);
+  font-size: 0.8rem;
+  font-weight: 800;
+  cursor: pointer;
+  font-family: inherit;
+}
+.profile-chip.is-cur { border-color: var(--green); color: var(--green-ink); }
+.cost-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.16);
+  color: var(--amber);
+  font-size: 0.74rem;
+  font-weight: 900;
+}

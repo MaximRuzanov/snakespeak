@@ -1,12 +1,19 @@
-/* app.js — SnakeSpeak v2: белая змейка (4 арта WebP), нейроозвучка edge-tts, Vosk-диалоги, Кино и мемы, Путь A0–B1 */
+/* app.js — SnakeSpeak v2.3 (?v=6): 100dvh без скролла, ⚡/❤️ экономика, 10 клипов/час, Vosk-чипсы, вход без ПДн */
 (function () {
   'use strict';
 
   var DATA = window.LQ_DATA;
   var V2 = window.LQ_V2 || { DIALOGUES: [], VIDEO_CLIPS: [] };
   var AUDIO_MAP = window.LQ_AUDIO_MAP || {};
+  var AUTH = window.SnakeAuth;
   var LEVEL_ORDER = ['A0', 'A1', 'A2', 'B1'];
-  var STORAGE_KEY = 'lq.state.v1';
+
+  var ENERGY_MAX = 20;
+  var ENERGY_REGEN_MS = 60 * 1000;          // +1 ⚡ каждую минуту
+  var HEARTS_MAX = 5;
+  var HEART_REGEN_MS = 60 * 60 * 1000;      // +1 ❤️ каждый час
+  var HEART_CAP_24H = 5;                    // макс 5 ❤️ ручным восстановлением за 24 ч
+  var DAY_MS = 24 * 60 * 60 * 1000;
 
   function $(id) { return document.getElementById(id); }
   function esc(s) { return String(s || '').replace(/[&<>"']/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]; }); }
@@ -19,34 +26,48 @@
     }
     return a;
   }
+  function fmtMMSS(ms) {
+    var sec = Math.max(0, Math.ceil(ms / 1000));
+    var m = Math.floor(sec / 60);
+    var s = sec % 60;
+    return String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
+  }
+  function fmtHHMM(ms) {
+    var min = Math.max(1, Math.ceil(ms / 60000));
+    var h = Math.floor(min / 60);
+    var m = min % 60;
+    return h > 0 ? (h + ' ч ' + m + ' мин') : (m + ' мин');
+  }
 
-  /* ==================== Белая змейка (4 арта WebP от @Дизайнер) ==================== */
+  /* ==================== Белая змейка (4 арта WebP) ==================== */
   var SNAKE_FILES = {
-    greet: 'img/snake-idle.webp',
-    idle: 'img/snake-idle.webp',
+    greet: 'img/snake-idle.webp', idle: 'img/snake-idle.webp',
     happy: 'img/snake-happy.webp',
-    support: 'img/snake-oops.webp',
-    oops: 'img/snake-oops.webp',
-    scholar: 'img/snake-smart.webp',
-    smart: 'img/snake-smart.webp'
+    support: 'img/snake-oops.webp', oops: 'img/snake-oops.webp',
+    scholar: 'img/snake-smart.webp', smart: 'img/snake-smart.webp'
   };
   function snakeImg(mood, size, round) {
-    var sz = size || 72;
+    var sz = size || 64;
     var m = mood || 'idle';
     var src = SNAKE_FILES[m] || SNAKE_FILES.idle;
     var cls = 'snake-img mood-' + (m === 'greet' ? 'idle' : m === 'support' ? 'oops' : m === 'scholar' ? 'smart' : m) + (round ? ' round' : '');
     return '<img src="' + src + '" width="' + sz + '" height="' + sz + '" class="' + cls + '" alt="Белая змейка SnakeSpeak" loading="eager">';
   }
 
-  /* ==================== Состояние и сохранение ==================== */
+  /* ==================== Состояние, профили и таймеры ⚡ / ❤️ ==================== */
   function defaultState() {
     var dark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+    var now = Date.now();
     return {
       level: 'A0',
       xp: 0,
       streak: 0,
       lastDay: '',
-      hearts: 5,
+      energy: ENERGY_MAX,
+      energyTs: now,
+      hearts: HEARTS_MAX,
+      heartsTs: now,
+      heartRestoreLog: [],
       completed: {},
       doneSituations: {},
       doneVideos: {},
@@ -56,18 +77,132 @@
       soundOn: true,
       onboarded: false,
       audioSkipUntil: 0,
-      filterLevel: 'ALL'
+      filterLevel: 'ALL',
+      cinemaCat: 'all'
     };
   }
-  function loadState() {
-    try {
-      var raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return defaultState();
-      return Object.assign(defaultState(), JSON.parse(raw));
-    } catch (e) { return defaultState(); }
+
+  function currentAccountId() {
+    var s = AUTH ? AUTH.getSession() : null;
+    return s && s.accountId ? s.accountId : null;
   }
+
+  function loadState() {
+    var accId = currentAccountId();
+    var raw = AUTH ? AUTH.loadProfileState(accId) : null;
+    if (!raw) {
+      try {
+        var legacy = localStorage.getItem('lq.state.v1');
+        if (legacy) raw = JSON.parse(legacy);
+      } catch (e) {}
+    }
+    var st = Object.assign(defaultState(), raw || {});
+    if (typeof st.energy !== 'number' || isNaN(st.energy)) st.energy = ENERGY_MAX;
+    if (!st.energyTs) st.energyTs = Date.now();
+    if (typeof st.hearts !== 'number' || isNaN(st.hearts)) st.hearts = HEARTS_MAX;
+    if (!st.heartsTs) st.heartsTs = Date.now();
+    if (!Array.isArray(st.heartRestoreLog)) st.heartRestoreLog = [];
+    return st;
+  }
+
   var state = loadState();
-  function saveState() { try { localStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch (e) {} }
+
+  function saveState() {
+    var accId = currentAccountId();
+    if (AUTH) {
+      AUTH.saveProfileState(accId, state);
+      if (accId) AUTH.pushToCloud(state);
+    } else {
+      try { localStorage.setItem('lq.state.v1', JSON.stringify(state)); } catch (e) {}
+    }
+  }
+
+  function tickEconomy() {
+    var now = Date.now();
+    var changed = false;
+
+    if (state.energy < ENERGY_MAX) {
+      var eGain = Math.floor((now - (state.energyTs || now)) / ENERGY_REGEN_MS);
+      if (eGain > 0) {
+        state.energy = Math.min(ENERGY_MAX, state.energy + eGain);
+        state.energyTs = state.energy >= ENERGY_MAX ? now : (state.energyTs + eGain * ENERGY_REGEN_MS);
+        changed = true;
+      }
+    } else {
+      state.energyTs = now;
+    }
+
+    if (state.hearts < HEARTS_MAX) {
+      var hGain = Math.floor((now - (state.heartsTs || now)) / HEART_REGEN_MS);
+      if (hGain > 0) {
+        state.hearts = Math.min(HEARTS_MAX, state.hearts + hGain);
+        state.heartsTs = state.hearts >= HEARTS_MAX ? now : (state.heartsTs + hGain * HEART_REGEN_MS);
+        changed = true;
+      }
+    } else {
+      state.heartsTs = now;
+    }
+
+    var beforeLog = state.heartRestoreLog.length;
+    state.heartRestoreLog = state.heartRestoreLog.filter(function (ts) { return now - ts < DAY_MS; });
+    if (state.heartRestoreLog.length !== beforeLog) changed = true;
+
+    if (changed) {
+      saveState();
+      renderTopbar();
+    }
+  }
+
+  function spendEnergy(cost) {
+    tickEconomy();
+    if (cost <= 0) return true;
+    if (state.energy < cost) {
+      openEnergyModal(cost);
+      return false;
+    }
+    if (state.energy >= ENERGY_MAX) state.energyTs = Date.now();
+    state.energy = Math.max(0, state.energy - cost);
+    saveState();
+    renderTopbar();
+    return true;
+  }
+
+  function addEnergy(amount) {
+    tickEconomy();
+    state.energy = Math.min(ENERGY_MAX, state.energy + amount);
+    if (state.energy >= ENERGY_MAX) state.energyTs = Date.now();
+    saveState();
+    renderTopbar();
+  }
+
+  function loseHeart() {
+    tickEconomy();
+    if (state.hearts >= HEARTS_MAX) state.heartsTs = Date.now();
+    state.hearts = Math.max(0, state.hearts - 1);
+    saveState();
+    renderTopbar();
+  }
+
+  function manualHeartsUsed24h() {
+    var now = Date.now();
+    state.heartRestoreLog = (state.heartRestoreLog || []).filter(function (ts) { return now - ts < DAY_MS; });
+    return state.heartRestoreLog.length;
+  }
+
+  function grantManualHeart() {
+    tickEconomy();
+    if (manualHeartsUsed24h() >= HEART_CAP_24H) return false;
+    state.hearts = Math.min(HEARTS_MAX, state.hearts + 1);
+    if (state.hearts >= HEARTS_MAX) state.heartsTs = Date.now();
+    state.heartRestoreLog.push(Date.now());
+    saveState();
+    renderTopbar();
+    return true;
+  }
+
+  function unitEnergyCost(unit) {
+    return unit && unit.level === 'B1' ? 5 : 3;
+  }
 
   /* ==================== Нейроозвучка edge-tts (.mp3) + фолбэк ==================== */
   var currentAudio = null;
@@ -129,18 +264,11 @@
     return String(s || '')
       .toLowerCase()
       .replace(/[’'`]/g, "'")
-      .replace(/\bdon't\b/g, 'do not')
-      .replace(/\bdoesn't\b/g, 'does not')
-      .replace(/\bdidn't\b/g, 'did not')
-      .replace(/\bi'm\b/g, 'i am')
-      .replace(/\bwe're\b/g, 'we are')
-      .replace(/\bwe'll\b/g, 'we will')
-      .replace(/\bi'll\b/g, 'i will')
-      .replace(/\bthat's\b/g, 'that is')
-      .replace(/\blet's\b/g, 'let us')
-      .replace(/[^a-zа-яё0-9\s]/gi, ' ')
-      .replace(/\s+/g, ' ')
-      .trim();
+      .replace(/\bdon't\b/g, 'do not').replace(/\bdoesn't\b/g, 'does not').replace(/\bdidn't\b/g, 'did not')
+      .replace(/\bi'm\b/g, 'i am').replace(/\bwe're\b/g, 'we are').replace(/\bwe'll\b/g, 'we will')
+      .replace(/\bi'll\b/g, 'i will').replace(/\bthat's\b/g, 'that is').replace(/\blet's\b/g, 'let us')
+      .replace(/\bi'd\b/g, 'i would').replace(/\bcan't\b/g, 'cannot')
+      .replace(/[^a-zа-яё0-9\s]/gi, ' ').replace(/\s+/g, ' ').trim();
   }
 
   function bumpStreak() {
@@ -160,18 +288,18 @@
   /* ==================== Тема, шапка и навигация ==================== */
   function applyTheme() {
     document.documentElement.setAttribute('data-theme', state.theme === 'dark' ? 'dark' : 'light');
-    if ($('topThemeBtn')) $('topThemeBtn').textContent = state.theme === 'dark' ? '☀️' : '🌙';
   }
   function renderTopbar() {
-    $('topLevel').textContent = state.level;
-    $('topStreak').textContent = String(state.streak || 0);
-    $('topXp').textContent = String(state.xp || 0);
-    $('topHearts').textContent = String(state.hearts);
+    if ($('topLevel')) $('topLevel').textContent = state.level;
+    if ($('topStreak')) $('topStreak').textContent = String(state.streak || 0);
+    if ($('topEnergy')) $('topEnergy').textContent = state.energy + '/' + ENERGY_MAX;
+    if ($('topHearts')) $('topHearts').textContent = String(state.hearts);
   }
 
   var currentView = 'path';
   function showView(v) {
     currentView = v;
+    tickEconomy();
     ['path', 'situations', 'cinema', 'review', 'profile'].forEach(function (name) {
       var node = $('view-' + name);
       if (node) node.hidden = name !== v;
@@ -184,6 +312,66 @@
     else if (v === 'cinema') renderCinema();
     else if (v === 'review') renderReview();
     else renderProfile();
+  }
+
+  /* ==================== Модалки ⚡ Энергии и ❤️ Жизней ==================== */
+  function openEnergyModal(neededCost) {
+    tickEconomy();
+    var nextIn = state.energy < ENERGY_MAX ? fmtMMSS(ENERGY_REGEN_MS - ((Date.now() - state.energyTs) % ENERGY_REGEN_MS)) : 'Полный заряд';
+    var warn = neededCost ? '<p class="auth-err" style="margin:0 0 8px">Для этого задания нужно ' + neededCost + ' ⚡, а сейчас у вас ' + state.energy + ' ⚡.</p>' : '';
+    openModal(
+      '<div class="hero-snake">' + snakeImg('idle', 64, true) +
+        '<div><h2 class="snake-scale-text" style="margin:0">Энергия: ' + state.energy + ' / ' + ENERGY_MAX + ' ⚡</h2>' +
+        '<p class="muted" style="margin:3px 0 0;font-size:.86rem">Восстанавливается само: +1 ⚡ в минуту (' + (state.energy < ENERGY_MAX ? 'следующая через ' + nextIn : 'максимум') + ')</p></div></div>' +
+      warn +
+      '<div class="challenge-card">' +
+        '<div class="challenge-top"><span class="challenge-title">⚡ Блиц змейки</span><span class="cost-tag">+5 ⚡</span></div>' +
+        '<div class="challenge-desc">5 быстрых переводов за 30 секунд. Наберите от 4 правильных — и энергия сразу пополнится.</div>' +
+        '<button type="button" id="mStartBlitz" class="btn3d green full">Начать блиц (30 сек)</button>' +
+      '</div>' +
+      '<div class="challenge-card">' +
+        '<div class="challenge-top"><span class="challenge-title">🔁 Работа над ошибками</span><span class="cost-tag">+4 ⚡</span></div>' +
+        '<div class="challenge-desc">Повторите 3 сложных слова или ошибки из прошлых уроков — бесплатно и без списания жизней.</div>' +
+        '<button type="button" id="mStartErrEnergy" class="btn3d blue full">Повторить 3 слова (+4 ⚡)</button>' +
+      '</div>' +
+      '<div class="modal-actions"><button type="button" id="mCloseEnergy" class="btn3d full">Закрыть</button></div>'
+    );
+    $('mStartBlitz').onclick = function () { closeModal(); startEnergyBlitz(); };
+    $('mStartErrEnergy').onclick = function () { closeModal(); startEnergyMistakeDrill(); };
+    $('mCloseEnergy').onclick = closeModal;
+  }
+
+  function openHeartsModal(fromZero) {
+    tickEconomy();
+    var used = manualHeartsUsed24h();
+    var locked = used >= HEART_CAP_24H;
+    var nextPassive = state.hearts < HEARTS_MAX ? fmtMMSS(HEART_REGEN_MS - ((Date.now() - state.heartsTs) % HEART_REGEN_MS)) : 'Полный запас';
+    var unlockIn = '';
+    if (locked && state.heartRestoreLog.length) {
+      var oldest = Math.min.apply(null, state.heartRestoreLog);
+      unlockIn = fmtHHMM(DAY_MS - (Date.now() - oldest));
+    }
+
+    openModal(
+      '<div class="hero-snake">' + snakeImg(fromZero ? 'oops' : 'smart', 64, true) +
+        '<div><h2 class="snake-scale-text" style="margin:0">' + (fromZero ? 'Жизни закончились ❤️' : 'Жизни: ' + state.hearts + ' / ' + HEARTS_MAX + ' ❤️') + '</h2>' +
+        '<p class="muted" style="margin:3px 0 0;font-size:.85rem">+1 ❤️ каждый час (' + (state.hearts < HEARTS_MAX ? 'через ' + nextPassive : 'максимум') + ') · Восстановлено за 24 ч: <b>' + used + ' / ' + HEART_CAP_24H + ' ❤️</b></p></div></div>' +
+      (locked ? '<p class="auth-err" style="margin:0 0 10px">Дневной лимит ручного восстановления исчерпан (5 / 5 ❤️ за 24 ч). Следующая попытка откроется через ' + unlockIn + ' — а пассивная регенерация (+1 ❤️ в час) продолжает работать.</p>' : '') +
+      '<div class="challenge-card' + (locked ? ' is-locked' : '') + '">' +
+        '<div class="challenge-top"><span class="challenge-title">🎯 Идеальная серия (5 из 5)</span><span class="cost-tag">+1 ❤️</span></div>' +
+        '<div class="challenge-desc">5 сложных заданий подряд без единой ошибки (сбор фразы, аудирование без текста и ввод слова), по 25 сек на вопрос.</div>' +
+        '<button type="button" id="mHeartPerfect" class="btn3d green full"' + (locked || state.hearts >= HEARTS_MAX ? ' disabled' : '') + '>' + (state.hearts >= HEARTS_MAX ? 'Жизни уже полные' : 'Пройти «Идеальную серию»') + '</button>' +
+      '</div>' +
+      '<div class="challenge-card' + (locked ? ' is-locked' : '') + '">' +
+        '<div class="challenge-top"><span class="challenge-title">🐍 Испытание змейки (3 ступени)</span><span class="cost-tag">+1 ❤️</span></div>' +
+        '<div class="challenge-desc">Ступень 1: собрать длинную фразу · Ступень 2: аудиодиктант без подсказок · Ступень 3: найти и исправить ошибку. 0 ошибок!</div>' +
+        '<button type="button" id="mHeartTrial" class="btn3d blue full"' + (locked || state.hearts >= HEARTS_MAX ? ' disabled' : '') + '>' + (state.hearts >= HEARTS_MAX ? 'Жизни уже полные' : 'Начать «Испытание змейки»') + '</button>' +
+      '</div>' +
+      '<div class="modal-actions"><button type="button" id="mCloseHearts" class="btn3d full">Закрыть</button></div>'
+    );
+    $('mHeartPerfect').onclick = function () { closeModal(); startHeartPerfectRun(); };
+    $('mHeartTrial').onclick = function () { closeModal(); startHeartSnakeTrial(); };
+    $('mCloseHearts').onclick = closeModal;
   }
 
   /* ==================== 1. Вкладка «Путь» ==================== */
@@ -217,10 +405,11 @@
       var globalIdx = DATA.UNITS.indexOf(unit);
       var st = unitStatus(unit, globalIdx);
       var off = offsets[globalIdx % 3];
+      var cost = unitEnergyCost(unit);
       var nodeCls = st === 'done' || st === 'tested' ? 'done' : st === 'current' ? 'current' : st === 'unlocked' ? 'unlocked' : 'locked';
-      var badge = st === 'current' ? '<button type="button" class="node-tag" data-unit="' + unit.id + '">Начать</button>' : '';
-      var mascot = st === 'current' ? '<div class="node-mascot">' + snakeImg('idle', 68, true) + '</div>' : '';
-      var sub = st === 'done' ? 'Пройдено ✓' : st === 'tested' ? 'Открыто тестом ✓' : st === 'locked' ? 'Пройдите предыдущий блок или Тест уровня' : unit.subtitle;
+      var badge = st === 'current' ? '<button type="button" class="node-tag" data-unit="' + unit.id + '">Начать · ' + cost + ' ⚡</button>' : '';
+      var mascot = st === 'current' ? '<div class="node-mascot">' + snakeImg('idle', 64, true) + '</div>' : '';
+      var sub = st === 'done' ? 'Пройдено ✓ · ' + cost + ' ⚡' : st === 'tested' ? 'Открыто тестом ✓ · ' + cost + ' ⚡' : st === 'locked' ? 'Пройдите предыдущий блок или Тест' : unit.subtitle + ' · ' + cost + ' ⚡';
       html += '<section class="unit-section">' +
         '<div class="unit-banner lv-' + unit.level + '">' +
           '<div><div class="unit-kicker">Уровень ' + unit.level + '</div><div class="unit-title">' + esc(unit.title) + '</div></div>' +
@@ -250,10 +439,10 @@
         var st = unitStatus(u, DATA.UNITS.indexOf(u));
         if (st === 'locked') {
           openModal(
-            '<div class="hero-snake">' + snakeImg('smart', 72, true) + '<div><h2 class="snake-scale-text">Блок уровня ' + u.level + '</h2><p class="muted" style="margin:4px 0 0">Пройдите предыдущие уроки или запустите «Тест уровня», чтобы открыть этот уровень сразу.</p></div></div>' +
+            '<div class="hero-snake">' + snakeImg('smart', 64, true) + '<div><h2 class="snake-scale-text">Блок уровня ' + u.level + '</h2><p class="muted" style="margin:4px 0 0">Пройдите предыдущие уроки или запустите «Тест уровня», чтобы открыть этот уровень сразу.</p></div></div>' +
             '<div class="modal-actions">' +
-              '<button type="button" class="btn3d blue full" id="mStartTest">🎓 Пройти тест уровня</button>' +
-              '<button type="button" class="btn3d full" id="mUnlockAnyway">Открыть урок для тренировки</button>' +
+              '<button type="button" class="btn3d blue full" id="mStartTest">🎓 Пройти тест уровня (0 ⚡)</button>' +
+              '<button type="button" class="btn3d full" id="mUnlockAnyway">Открыть урок (' + unitEnergyCost(u) + ' ⚡)</button>' +
               '<button type="button" class="btn3d full" id="mClose">Позже</button>' +
             '</div>'
           );
@@ -267,16 +456,16 @@
     });
   }
 
-  /* ==================== 2. Вкладка «Ситуации» (8 сцен + фразы + Vosk-диалог) ==================== */
+  /* ==================== 2. Вкладка «Ситуации» (Vosk + чипсы-слова + 1 экран 100dvh) ==================== */
   function renderSituations() {
     var el = $('view-situations');
-    var html = '<div class="section-head">' + snakeImg('idle', 60, true) +
-      '<div><h1 class="section-title">Жизненные ситуации</h1><p class="muted" style="margin:2px 0 0;font-size:.88rem">Полезные фразы + живой диалог голосом (локальный Vosk, работает в Яндекс Браузере)</p></div></div>' +
+    var html = '<div class="section-head">' + snakeImg('idle', 56, true) +
+      '<div><h1 class="section-title">Жизненные ситуации</h1><p class="muted" style="margin:2px 0 0;font-size:.86rem">Полезные фразы + голосовой диалог (локальный Vosk со словарём сцены · 4 ⚡)</p></div></div>' +
       '<div class="sit-grid">';
     V2.DIALOGUES.forEach(function (d) {
       var done = !!state.doneSituations[d.id];
       html += '<button type="button" class="sit-card' + (done ? ' is-done' : '') + '" data-dlg="' + d.id + '">' +
-        '<div class="sit-top"><span class="sit-ico">' + d.icon + '</span><span class="sit-lv">' + d.level + (done ? ' ✓' : '') + '</span></div>' +
+        '<div class="sit-top"><span class="sit-ico">' + d.icon + '</span><span class="sit-lv">' + d.level + (done ? ' ✓' : ' · 4 ⚡') + '</span></div>' +
         '<div class="sit-name">' + esc(d.title) + '</div>' +
         '<div class="sit-desc">' + esc(d.scene) + '</div>' +
         '<div class="sit-bar"><i style="width:' + (done ? 100 : 15) + '%"></i></div>' +
@@ -301,11 +490,11 @@
       '</div>';
     }).join('');
     openModal(
-      '<div class="hero-snake">' + snakeImg('idle', 68, true) +
-        '<div><div class="q-badge">' + dlg.icon + ' ' + dlg.level + '</div><h2 class="snake-scale-text" style="margin:4px 0 0">' + esc(dlg.title) + '</h2><p class="muted" style="margin:2px 0 0;font-size:.86rem">' + esc(dlg.scene) + '</p></div></div>' +
+      '<div class="hero-snake">' + snakeImg('idle', 64, true) +
+        '<div><div class="q-badge">' + dlg.icon + ' ' + dlg.level + ' · 4 ⚡</div><h2 class="snake-scale-text" style="margin:4px 0 0">' + esc(dlg.title) + '</h2><p class="muted" style="margin:2px 0 0;font-size:.85rem">' + esc(dlg.scene) + '</p></div></div>' +
       '<h3 style="margin:10px 0 4px">Ключевые фразы</h3>' + phrasesHtml +
       '<div class="modal-actions">' +
-        '<button type="button" id="mStartVoiceDlg" class="btn3d green full">🎙️ Начать диалог голосом (' + dlg.turns.length + ' реплик)</button>' +
+        '<button type="button" id="mStartVoiceDlg" class="btn3d green full">🎙️ Начать диалог голосом (' + dlg.turns.length + ' реплик · 4 ⚡)</button>' +
         '<button type="button" id="mCloseSit" class="btn3d full">Закрыть</button>' +
       '</div>'
     );
@@ -318,267 +507,401 @@
 
   function evaluateDialogueReply(spoken, turn) {
     var n = normText(spoken);
-    if (!n) return { ok: false, reason: 'Ничего не распознано. Попробуйте сказать чуть громче и чётче, или введите ответ текстом.' };
-    // 1) Точное или частичное совпадение с естественными вариантами ответа
-    for (var i = 0; i < (turn.accept || []).length; i++) {
-      var acc = normText(turn.accept[i]);
-      if (n.indexOf(acc) !== -1 || acc.indexOf(n) !== -1 && n.length >= 4) {
-        return { ok: true };
-      }
+    if (!n) return { ok: false, reason: 'Ничего не распознано. Надиктуйте фразу или введите ответ текстом.' };
+    var hits = 0;
+    (turn.expect || []).forEach(function (kw) {
+      if (n.indexOf(normText(kw)) !== -1) { hits++; return; }
+      if (window.LQ_VOSK && window.LQ_VOSK.fuzzyMatchesPhrase(spoken, kw)) hits++;
+    });
+    if (window.LQ_VOSK && turn.sample && window.LQ_VOSK.fuzzyMatchesPhrase(spoken, turn.sample)) {
+      hits = Math.max(hits, 2);
     }
-    // 2) Проверка по ключевым смысловым словам (близко по смыслу)
-    var words = n.split(' ');
-    var hits = (turn.keywords || []).filter(function (kw) { return words.indexOf(normText(kw)) !== -1 || n.indexOf(normText(kw)) !== -1; });
-    if (hits.length >= 1 && words.length >= 2) {
-      return { ok: true, closeNote: 'Близко по смыслу — отличный живой ответ!' };
-    }
-    if (hits.length >= 1 && words.length === 1 && turn.accept.some(function (a) { return a.split(' ').length <= 2; })) {
-      return { ok: true };
-    }
-    return {
-      ok: false,
-      reason: turn.errorRule || ('Ответ не совсем совпадает по смыслу с ситуацией. Подсказка: ' + turn.hint)
-    };
+    if (hits >= 1) return { ok: true, reason: 'Отлично! Живой и естественный ответ.' };
+    return { ok: false, reason: 'Попробуйте включить ключевые слова, например: «' + turn.sample + '».' };
   }
 
+  var dlgSession = null;
   function startVoiceDialogue(dlg) {
-    session = {
-      kind: 'dialogue',
-      dlg: dlg,
-      turnIdx: 0,
-      history: [],
-      showRu: false,
-      lastHeard: '',
-      lastError: null
-    };
+    if (!spendEnergy(4)) return;
+    dlgSession = { dlg: dlg, turnIdx: 0, passed: false, words: [], showText: false, feedback: null };
     openLessonOverlay();
     renderDialogueTurn(true);
   }
 
+  function buildDialogueGrammar(dlg, turn) {
+    var words = [];
+    (dlg.phrases || []).forEach(function (p) { words.push(p.en); });
+    (turn.expect || []).forEach(function (e) { words.push(e); });
+    if (turn.sample) words.push(turn.sample);
+    return words;
+  }
+
   function renderDialogueTurn(autoSpeak) {
-    var dlg = session.dlg;
-    var t = dlg.turns[session.turnIdx];
-    if (!t) { finishVoiceDialogue(); return; }
+    var ds = dlgSession;
+    if (!ds) return;
+    var dlg = ds.dlg;
+    var turn = dlg.turns[ds.turnIdx];
+    $('lessonProg').style.width = Math.round((ds.turnIdx / dlg.turns.length) * 100) + '%';
+    $('lessonMeta').textContent = '💬 ' + (ds.turnIdx + 1) + '/' + dlg.turns.length;
 
-    $('lessonProg').style.width = Math.round(session.turnIdx / dlg.turns.length * 100) + '%';
-    var meta = $('lessonMeta');
-    meta.className = 'stat-pill level';
-    meta.textContent = dlg.icon + ' ' + (session.turnIdx + 1) + '/' + dlg.turns.length;
+    var chipsHtml = ds.words.length
+      ? ds.words.map(function (w, i) {
+          return '<button type="button" class="stt-chip" data-widx="' + i + '" title="Нажмите, чтобы удалить слово">' + esc(w) + '<span class="stt-chip-x">×</span></button>';
+        }).join('')
+      : '<span class="muted" style="font-size:.84rem">Нажмите «Говорить» — распознанные слова появятся здесь (лишнее можно удалить кликом).</span>';
 
-    var chatHtml = '<div class="chat-log">';
-    session.history.forEach(function (h) {
-      chatHtml += '<div class="bubble bubble-npc"><div class="bubble-en">' + esc(h.npc) + '</div></div>' +
-        '<div class="bubble bubble-user"><div class="bubble-en">🎙️ ' + esc(h.user) + '</div></div>';
-    });
-    // Текущая реплика собеседника + белая змейка
-    chatHtml += '<div style="display:flex;align-items:flex-end;gap:10px">' +
-      snakeImg(session.lastError ? 'oops' : 'idle', 56, true) +
-      '<div class="bubble bubble-npc" style="flex:1">' +
-        '<div class="bubble-en">' + esc(t.npc) + '</div>' +
-        (session.showRu ? '<div class="bubble-ru">' + esc(t.npcRu) + '</div>' : '') +
-        '<div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">' +
-          '<button type="button" id="dlgSpeak" class="btn3d sm">🔊 Прослушать</button>' +
-          '<button type="button" id="dlgSlow" class="btn3d sm">🐢 0.7×</button>' +
-          '<button type="button" id="dlgTr" class="btn3d sm">' + (session.showRu ? 'Скрыть перевод' : 'Перевод') + '</button>' +
+    var fbHtml = ds.feedback
+      ? '<div class="dlg-fb ' + (ds.feedback.ok ? 'is-ok' : 'is-bad') + '">' + esc(ds.feedback.msg) + '</div>'
+      : '';
+
+    $('lessonBody').innerHTML =
+      '<div class="dlg-compact">' +
+        '<div class="dlg-top-row">' +
+          snakeImg(ds.passed ? 'happy' : 'idle', 52, true) +
+          '<div><div class="q-badge">' + dlg.icon + ' ' + esc(dlg.title) + '</div><div class="muted" style="font-size:.8rem;margin-top:2px">Реплика ' + (ds.turnIdx + 1) + ' из ' + dlg.turns.length + '</div></div>' +
         '</div>' +
-      '</div></div>';
-
-    if (session.lastError) {
-      chatHtml += '<div class="bubble bubble-err">' +
-        '<div><b>Что услышало приложение:</b> «' + esc(session.lastHeard || 'тишина') + '»</div>' +
-        '<div style="margin-top:4px"><b>В чём ошибка:</b> ' + esc(session.lastError) + '</div>' +
-        '<div style="margin-top:6px;display:flex;align-items:center;gap:8px;flex-wrap:wrap"><span><b>Эталон:</b> ' + esc(t.expected) + '</span>' +
-          '<button type="button" id="dlgSayExp" class="btn3d sm">🔊</button></div>' +
-      '</div>';
-    }
-    chatHtml += '</div>';
-
-    var bodyHtml = '<div class="q-badge">Голосовой диалог · ' + esc(dlg.title) + ' (' + dlg.level + ')</div>' +
-      chatHtml +
-      '<div class="goal-card"><b>Ваша задача:</b> ' + esc(t.goalRu) + '<div class="muted" style="margin-top:4px;font-size:.82rem">💡 ' + esc(t.hint) + '</div></div>' +
-      '<div class="mic-panel">' +
-        '<button type="button" id="micToggleBtn" class="mic-btn">🎙️ Ответить голосом</button>' +
-        '<div id="sttStatus" class="stt-status">Локальный Vosk EN (работает в Яндекс Браузере)</div>' +
-        '<div id="sttHeard" class="stt-heard">' + (session.lastHeard ? '🎙️ ' + esc(session.lastHeard) : '<span class="muted">Здесь появится Ваша распознанная речь…</span>') + '</div>' +
-        '<div class="alt-type-row">' +
-          '<input type="text" id="dlgTypeIn" class="type-input" style="padding:10px 12px;font-size:.95rem" placeholder="Или введите ответ текстом…">' +
-          '<button type="button" id="dlgTypeSend" class="btn3d blue sm">Отправить</button>' +
+        '<div class="dlg-bubble">' +
+          '<div class="dlg-en-row">' +
+            '<div class="dlg-en">' + esc(turn.botEn) + '</div>' +
+            '<div style="display:flex;gap:6px;flex-shrink:0">' +
+              '<button type="button" class="speak-btn" id="dlgSpeakBtn" aria-label="Озвучить">🔊</button>' +
+              '<button type="button" class="btn3d sm" id="dlgSlowBtn" title="Медленно">🐢</button>' +
+            '</div>' +
+          '</div>' +
+          '<div class="dlg-ru">' + esc(turn.botRu) + '</div>' +
         '</div>' +
+        '<div class="dlg-goal"><b>Ваша задача:</b> ' + esc(turn.goalRu) + ' <span class="muted">· Пример: «' + esc(turn.sample) + '»</span></div>' +
+        '<div class="dlg-controls-row">' +
+          '<button type="button" id="dlgMicBtn" class="btn3d green mic-btn-compact">🎙️ Говорить</button>' +
+          '<button type="button" id="dlgToggleText" class="btn3d sm">⌨️ Текстом</button>' +
+          '<button type="button" id="dlgSampleSay" class="btn3d sm" title="Послушать пример">🔊 Пример</button>' +
+        '</div>' +
+        '<div id="dlgStatus" class="dlg-status-line">Готово к записи. Нажмите «Говорить» и скажите фразу на английском.</div>' +
+        '<div class="stt-box">' +
+          '<div id="sttChips" class="stt-chips">' + chipsHtml + '</div>' +
+          '<div class="stt-toolbar">' +
+            '<div class="stt-toolbar-left">' +
+              '<button type="button" id="sttBackBtn" class="btn3d sm"' + (ds.words.length ? '' : ' disabled') + '>⌫ Слово</button>' +
+              '<button type="button" id="sttClearBtn" class="btn3d sm"' + (ds.words.length ? '' : ' disabled') + '>✕ Очистить</button>' +
+            '</div>' +
+            '<button type="button" id="sttSendBtn" class="btn3d blue sm"' + (ds.words.length && !ds.passed ? '' : ' disabled') + '>Отправить →</button>' +
+          '</div>' +
+        '</div>' +
+        '<div id="dlgTextWrap" class="dlg-text-wrap"' + (ds.showText ? '' : ' hidden') + '>' +
+          '<input type="text" id="dlgTextInput" class="type-input" placeholder="Введите ответ по-английски…" value="' + esc(ds.words.join(' ')) + '">' +
+          '<button type="button" id="dlgTextAdd" class="btn3d blue sm">Применить</button>' +
+        '</div>' +
+        '<div id="dlgFbSlot">' + fbHtml + '</div>' +
       '</div>';
 
-    $('lessonBody').innerHTML = bodyHtml;
-    $('lessonFoot').className = 'lesson-foot';
-    $('footInner').innerHTML = '<span class="muted" style="font-size:.85rem">Говорите естественно — засчитываются и близкие по смыслу фразы.</span>';
+    var foot = $('lessonFoot');
+    foot.className = 'lesson-foot' + (ds.passed ? ' is-ok' : '');
+    $('footInner').innerHTML = ds.passed
+      ? '<div class="fb-wrap"><div class="fb-title">✅ Реплика принята!</div><div class="fb-note">«' + esc(ds.words.join(' ')) + '»</div></div>' +
+        '<button type="button" id="dlgNextBtn" class="btn3d green">' + (ds.turnIdx + 1 < dlg.turns.length ? 'Далее →' : 'Завершить') + '</button>'
+      : '<div class="fb-wrap"><span class="muted" style="font-size:.86rem">Отредактируйте слова кликом и нажмите «Отправить →»</span></div>' +
+        '<button type="button" id="dlgSkipBtn" class="btn3d sm">Пропустить</button>';
 
-    $('dlgSpeak').onclick = function () { speak(t.npc, false); };
-    $('dlgSlow').onclick = function () { speak(t.npc, true); };
-    $('dlgTr').onclick = function () { session.showRu = !session.showRu; renderDialogueTurn(false); };
-    if ($('dlgSayExp')) $('dlgSayExp').onclick = function () { speak(t.expected, false); };
-
-    function submitReply(txt) {
+    if ($('dlgNextBtn')) $('dlgNextBtn').onclick = function () {
       if (window.LQ_VOSK) window.LQ_VOSK.stop();
-      session.lastHeard = txt;
-      var res = evaluateDialogueReply(txt, t);
-      chime(res.ok);
-      if (res.ok) {
-        session.lastError = null;
-        session.history.push({ npc: t.npc, user: txt });
-        $('lessonFoot').className = 'lesson-foot is-ok';
-        $('footInner').innerHTML =
-          '<div style="display:flex;align-items:center;gap:10px;flex:1">' + snakeImg('happy', 48, true) +
-            '<div><p class="fb-title">Отлично сказано!</p><p class="fb-note">' + esc(res.closeNote || 'Естественный и понятный ответ.') + '</p></div></div>' +
-          '<button type="button" id="dlgNextBtn" class="btn3d green" style="min-width:130px">Далее →</button>';
-        $('dlgNextBtn').onclick = function () {
-          session.turnIdx++; session.showRu = false; session.lastHeard = '';
-          renderDialogueTurn(true);
-        };
-      } else {
-        session.lastError = res.reason;
-        renderDialogueTurn(false);
+      ds.turnIdx++;
+      ds.passed = false;
+      ds.words = [];
+      ds.feedback = null;
+      if (ds.turnIdx >= dlg.turns.length) finishVoiceDialogue();
+      else renderDialogueTurn(true);
+    };
+    if ($('dlgSkipBtn')) $('dlgSkipBtn').onclick = function () {
+      if (window.LQ_VOSK) window.LQ_VOSK.stop();
+      ds.turnIdx++;
+      ds.passed = false;
+      ds.words = [];
+      ds.feedback = null;
+      if (ds.turnIdx >= dlg.turns.length) finishVoiceDialogue();
+      else renderDialogueTurn(true);
+    };
+
+    $('dlgSpeakBtn').onclick = function () { speak(turn.botEn, false); };
+    $('dlgSlowBtn').onclick = function () { speak(turn.botEn, true); };
+    $('dlgSampleSay').onclick = function () { speak(turn.sample, false); };
+
+    function clearErrorNow() {
+      if (ds.feedback && !ds.feedback.ok) {
+        ds.feedback = null;
+        if ($('dlgFbSlot')) $('dlgFbSlot').innerHTML = '';
       }
     }
 
-    var micBtn = $('micToggleBtn');
-    var liveText = '';
+    function syncChipsUI() {
+      var box = $('sttChips');
+      if (!box) return;
+      box.innerHTML = ds.words.length
+        ? ds.words.map(function (w, i) {
+            return '<button type="button" class="stt-chip" data-widx="' + i + '" title="Нажмите, чтобы удалить слово">' + esc(w) + '<span class="stt-chip-x">×</span></button>';
+          }).join('')
+        : '<span class="muted" style="font-size:.84rem">Нажмите «Говорить» — распознанные слова появятся здесь (лишнее можно удалить кликом).</span>';
+      box.querySelectorAll('.stt-chip').forEach(function (ch) {
+        ch.addEventListener('click', function () {
+          clearErrorNow();
+          var idx = Number(ch.getAttribute('data-widx'));
+          ds.words.splice(idx, 1);
+          syncChipsUI();
+        });
+      });
+      if ($('sttBackBtn')) $('sttBackBtn').disabled = !ds.words.length;
+      if ($('sttClearBtn')) $('sttClearBtn').disabled = !ds.words.length;
+      if ($('sttSendBtn')) $('sttSendBtn').disabled = !ds.words.length || ds.passed;
+      if ($('dlgTextInput')) $('dlgTextInput').value = ds.words.join(' ');
+    }
+    syncChipsUI();
+
+    $('sttBackBtn').onclick = function () { clearErrorNow(); ds.words.pop(); syncChipsUI(); };
+    $('sttClearBtn').onclick = function () { clearErrorNow(); ds.words = []; syncChipsUI(); };
+    $('dlgToggleText').onclick = function () {
+      ds.showText = !ds.showText;
+      $('dlgTextWrap').hidden = !ds.showText;
+      if (ds.showText && $('dlgTextInput')) $('dlgTextInput').focus();
+    };
+    $('dlgTextAdd').onclick = function () {
+      clearErrorNow();
+      var val = ($('dlgTextInput').value || '').trim();
+      ds.words = val ? val.split(/\s+/) : [];
+      syncChipsUI();
+    };
+    $('dlgTextInput').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') { $('dlgTextAdd').click(); if (ds.words.length) submitCurrentWords(); }
+    });
+
+    function submitCurrentWords() {
+      var phrase = ds.words.join(' ').trim();
+      var res = evaluateDialogueReply(phrase, turn);
+      if (res.ok) {
+        chime(true);
+        ds.passed = true;
+        ds.feedback = { ok: true, msg: res.reason };
+        renderDialogueTurn(false);
+      } else {
+        chime(false);
+        ds.feedback = { ok: false, msg: res.reason };
+        if ($('dlgFbSlot')) $('dlgFbSlot').innerHTML = '<div class="dlg-fb is-bad">' + esc(res.reason) + '</div>';
+      }
+    }
+    $('sttSendBtn').onclick = submitCurrentWords;
+
+    var micBtn = $('dlgMicBtn');
+    var stEl = $('dlgStatus');
+    var listening = false;
+    var baseWordsBeforeRec = [];
+
     micBtn.onclick = function () {
-      if (!window.LQ_VOSK) { $('sttStatus').textContent = 'Модуль Vosk не загружен — используйте ввод текстом.'; return; }
-      if (window.LQ_VOSK.isActive()) {
-        micBtn.classList.remove('is-rec');
-        micBtn.textContent = '🎙️ Ответить голосом';
-        window.LQ_VOSK.stop();
+      if (ds.passed) return;
+      clearErrorNow();
+      if (listening) {
+        listening = false;
+        micBtn.textContent = '🎙️ Говорить';
+        micBtn.className = 'btn3d green mic-btn-compact';
+        if (window.LQ_VOSK) window.LQ_VOSK.stop();
         return;
       }
-      liveText = '';
-      micBtn.classList.add('is-rec');
-      micBtn.textContent = '⏹️ Стоп и проверить';
+      if (!window.LQ_VOSK) {
+        stEl.textContent = 'Микрофон недоступен — нажмите «⌨️ Текстом».';
+        return;
+      }
+      listening = true;
+      baseWordsBeforeRec = ds.words.slice();
+      micBtn.textContent = '⏹ Стоп';
+      micBtn.className = 'btn3d coral mic-btn-compact';
       window.LQ_VOSK.start({
-        onStatus: function (s) { if ($('sttStatus')) $('sttStatus').textContent = s; },
-        onPartial: function (p) {
-          liveText = p;
-          if ($('sttHeard')) $('sttHeard').textContent = '🎙️ ' + p;
+        grammar: buildDialogueGrammar(dlg, turn),
+        onStatus: function (msg) { if (stEl) stEl.textContent = msg; },
+        onPartial: function (txt) {
+          var add = txt ? txt.trim().split(/\s+/) : [];
+          ds.words = baseWordsBeforeRec.concat(add);
+          syncChipsUI();
         },
-        onFinal: function (f) {
-          var finalTxt = (f || liveText || '').trim();
-          micBtn.classList.remove('is-rec');
-          micBtn.textContent = '🎙️ Ответить голосом';
-          submitReply(finalTxt);
+        onFinal: function (txt) {
+          listening = false;
+          if (micBtn) { micBtn.textContent = '🎙️ Говорить'; micBtn.className = 'btn3d green mic-btn-compact'; }
+          var add = txt ? txt.trim().split(/\s+/) : [];
+          ds.words = baseWordsBeforeRec.concat(add);
+          syncChipsUI();
+          if (stEl) stEl.textContent = ds.words.length
+            ? 'Проверьте слова (лишнее можно удалить кликом) и нажмите «Отправить →».'
+            : 'Ничего не услышали — попробуйте снова или нажмите «⌨️ Текстом».';
         },
-        onError: function (e) {
-          micBtn.classList.remove('is-rec');
-          micBtn.textContent = '🎙️ Ответить голосом';
-          if ($('sttStatus')) $('sttStatus').textContent = '⚠️ ' + e + ' — можно ответить текстом ниже.';
+        onError: function (msg) {
+          listening = false;
+          if (micBtn) { micBtn.textContent = '🎙️ Говорить'; micBtn.className = 'btn3d green mic-btn-compact'; }
+          if (stEl) stEl.textContent = 'Ошибка микрофона: ' + msg + '. Можно ответить через «⌨️ Текстом».';
         }
       });
     };
 
-    $('dlgTypeSend').onclick = function () { var v = $('dlgTypeIn').value.trim(); if (v) submitReply(v); };
-    $('dlgTypeIn').addEventListener('keydown', function (e) { if (e.key === 'Enter' && $('dlgTypeIn').value.trim()) submitReply($('dlgTypeIn').value.trim()); });
-
-    if (autoSpeak) setTimeout(function () { speak(t.npc, false); }, 200);
+    if (autoSpeak) setTimeout(function () { speak(turn.botEn, false); }, 180);
   }
 
   function finishVoiceDialogue() {
-    chime(true);
-    bumpStreak();
+    var dlg = dlgSession.dlg;
+    state.doneSituations[dlg.id] = true;
     state.xp += 35;
-    state.doneSituations[session.dlg.id] = true;
-    saveState(); renderTopbar();
-    $('lessonProg').style.width = '100%';
+    bumpStreak();
+    saveState();
+    renderTopbar();
+    chime(true);
     openModal(
-      '<div style="text-align:center">' + snakeImg('happy', 112, true) +
-      '<h2 class="snake-scale-text" style="margin-top:10px">Диалог пройден!</h2>' +
-      '<p class="muted">Вы уверенно провели сцену <b>«' + esc(session.dlg.title) + '»</b> и заработали <b>+35 XP</b>!</p></div>' +
-      '<div class="modal-actions"><button type="button" id="mDlgOk" class="btn3d green full">К другим ситуациям</button></div>'
+      '<div style="text-align:center">' + snakeImg('happy', 100, true) +
+      '<h2 class="snake-scale-text" style="margin-top:8px">Диалог пройден!</h2>' +
+      '<p class="muted">Ситуация «' + esc(dlg.title) + '» освоена · +35 XP</p></div>' +
+      '<div class="modal-actions"><button type="button" id="mDlgDone" class="btn3d green full">К списку ситуаций</button></div>'
     );
-    $('mDlgOk').onclick = function () { closeModal(); closeLesson(); };
+    $('mDlgDone').onclick = function () { closeModal(); closeLesson(); showView('situations'); };
   }
 
-  /* ==================== 3. Вкладка «Кино и мемы» (YouTube + аудио-дубль) ==================== */
-  var videoState = {}; // vidId -> { subs: bool, audioMode: bool, picked: string, checked: bool }
-
+  /* ==================== 3. Вкладка «Кино, мемы и песни» (10 карточек / 1 час + fullscreen player) ==================== */
+  var cinemaHourBucket = -1;
   function renderCinema() {
     var el = $('view-cinema');
-    var html = '<div class="section-head">' + snakeImg('smart', 60, true) +
-      '<div><h1 class="section-title">Кино и мемы</h1><p class="muted" style="margin:2px 0 0;font-size:.88rem">Короткие отрывки YouTube (5–15 сек) + аудио-дубль, если видео не грузится без VPN</p></div></div>';
+    var batch = window.getHourlyCinemaBatch ? window.getHourlyCinemaBatch(Date.now(), state.doneVideos) : { clips: V2.VIDEO_CLIPS || [], nextUpdateMs: 3600000, hourBucket: 0 };
+    cinemaHourBucket = batch.hourBucket;
 
-    V2.VIDEO_CLIPS.forEach(function (v) {
-      var vs = videoState[v.id] || (videoState[v.id] = { subs: false, audioMode: false, picked: null, checked: false, replayN: 0 });
+    var cat = state.cinemaCat || 'all';
+    var counts = { all: batch.clips.length, movie: 0, meme: 0, song: 0 };
+    batch.clips.forEach(function (c) { if (counts[c.cat] !== undefined) counts[c.cat]++; });
+    var shown = cat === 'all' ? batch.clips : batch.clips.filter(function (c) { return c.cat === cat; });
+
+    var html = '<div class="cinema-head">' +
+      '<div class="section-head" style="margin:0">' + snakeImg('smart', 52, true) +
+        '<div><h1 class="section-title" style="margin:0">Кино, мемы и песни</h1><p class="muted" style="margin:2px 0 0;font-size:.82rem">10 проверенных отрывков обновляются каждый час · 4 ⚡ за разбор</p></div></div>' +
+      '<div class="cinema-timer" id="cinemaTimer">🕒 Новые 10 клипов через ' + fmtMMSS(batch.nextUpdateMs) + '</div>' +
+    '</div>';
+
+    html += '<div class="level-tabs" role="tablist">' +
+      [
+        ['all', 'Все (' + counts.all + ')'],
+        ['movie', '🎬 Кино (' + counts.movie + ')'],
+        ['meme', '😂 Мемы (' + counts.meme + ')'],
+        ['song', '🎵 Песни (' + counts.song + ')']
+      ].map(function (item) {
+        return '<button type="button" class="level-chip' + (cat === item[0] ? ' is-on' : '') + '" data-ccat="' + item[0] + '">' + item[1] + '</button>';
+      }).join('') + '</div>';
+
+    html += '<div class="cinema-grid">';
+    shown.forEach(function (v) {
       var done = !!state.doneVideos[v.id];
-      var embedUrl = 'https://www.youtube.com/embed/' + v.ytId + '?start=' + v.start + '&end=' + v.end + '&rel=0&modestbranding=1&r=' + vs.replayN;
-
-      html += '<article class="video-card" data-vcard="' + v.id + '">' +
-        '<div class="video-meta">' +
-          '<span class="q-badge">' + esc(v.level) + ' · ' + esc(v.tag) + (done ? ' ✓' : '') + '</span>' +
-          '<span class="muted" style="font-size:.8rem">Отрезок ' + v.start + '–' + v.end + ' сек</span>' +
+      var thumb = 'https://i.ytimg.com/vi/' + v.ytId + '/hqdefault.jpg';
+      html += '<button type="button" class="cinema-tile' + (done ? ' is-done' : '') + '" data-cid="' + v.id + '">' +
+        '<div class="cinema-thumb">' +
+          '<img src="' + thumb + '" alt="' + esc(v.title) + '" loading="lazy">' +
+          '<span class="cinema-thumb-badge">' + esc(v.level) + ' · ' + esc(v.tag) + '</span>' +
+          '<span class="cinema-thumb-play">' + (done ? '✓ Пройдено' : '▶ 4 ⚡') + '</span>' +
         '</div>' +
-        '<h3 style="margin:0 0 6px;font-family:\'El Messiri\',serif;font-size:1.18rem">' + esc(v.title) + '</h3>' +
-        (vs.audioMode
-          ? '<div class="card" style="margin:8px 0;background:var(--bg-soft)">' +
-              '<div style="display:flex;align-items:center;gap:12px">' +
-                '<button type="button" class="speak-btn" data-vaudio="' + v.id + '">🔊</button>' +
-                '<div><b>Аудио-версия сцены (нейроголос)</b><div class="muted" style="font-size:.84rem">Нажмите динамик, чтобы прослушать реплику из ролика</div></div>' +
-              '</div></div>'
-          : '<div class="video-frame"><iframe src="' + embedUrl + '" title="' + esc(v.title) + '" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen loading="lazy"></iframe></div>') +
-        '<div class="video-controls">' +
-          (!vs.audioMode ? '<button type="button" class="btn3d sm" data-vreplay="' + v.id + '">↻ Повторить сцену</button>' : '') +
-          '<button type="button" class="btn3d sm" data-vsubs="' + v.id + '">' + (vs.subs ? 'Скрыть субтитры' : '📝 Субтитры') + '</button>' +
-          '<button type="button" class="btn3d sm blue" data-vmode="' + v.id + '">' + (vs.audioMode ? '🎬 Вернуть YouTube' : '🔊 Не грузится видео? Аудио-версия') + '</button>' +
-        '</div>' +
-        (vs.subs ? '<div class="sub-box"><div><b>EN:</b> ' + esc(v.quote) + '</div><div class="muted" style="margin-top:4px"><b>RU:</b> ' + esc(v.quoteRu) + '</div></div>' : '') +
-        '<p style="font-weight:800;margin:8px 0">' + esc(v.question) + '</p>' +
-        '<div class="choices">' + v.options.map(function (o, i) {
-          var cls = 'choice-card';
-          if (vs.checked && o === v.answer) cls += ' is-ok';
-          else if (vs.checked && vs.picked === o && o !== v.answer) cls += ' is-bad';
-          else if (vs.picked === o) cls += ' is-sel';
-          return '<button type="button" class="' + cls + '" data-vopt="' + v.id + '" data-oi="' + i + '"><span class="choice-num">' + (i + 1) + '</span><span>' + esc(o) + '</span></button>';
-        }).join('') + '</div>' +
-        (vs.checked ? '<div class="sub-box" style="margin-top:10px;border-color:' + (vs.picked === v.answer ? 'var(--green)' : 'var(--coral)') + '"><b>' + (vs.picked === v.answer ? '✅ Верно! (+20 XP)' : '💡 Почти! Правильно: ' + esc(v.answer)) + '</b><div style="margin-top:4px">' + esc(v.explain) + '</div></div>' : '') +
-      '</article>';
+        '<div class="cinema-tile-title">' + esc(v.title) + '</div>' +
+        '<div class="cinema-tile-meta"><span>Отрезок ' + v.start + '–' + v.end + ' сек</span><span>🔊 + квиз</span></div>' +
+      '</button>';
     });
+    html += '</div>';
     el.innerHTML = html;
 
-    el.querySelectorAll('[data-vreplay]').forEach(function (b) {
-      b.onclick = function () { var id = b.getAttribute('data-vreplay'); videoState[id].replayN++; renderCinema(); };
+    el.querySelectorAll('[data-ccat]').forEach(function (b) {
+      b.addEventListener('click', function () { state.cinemaCat = b.getAttribute('data-ccat'); saveState(); renderCinema(); });
     });
-    el.querySelectorAll('[data-vsubs]').forEach(function (b) {
-      b.onclick = function () { var id = b.getAttribute('data-vsubs'); videoState[id].subs = !videoState[id].subs; renderCinema(); };
+    el.querySelectorAll('[data-cid]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var clip = batch.clips.find(function (x) { return x.id === b.getAttribute('data-cid'); });
+        if (clip) openCinemaPlayer(clip);
+      });
     });
-    el.querySelectorAll('[data-vmode]').forEach(function (b) {
-      b.onclick = function () {
-        var id = b.getAttribute('data-vmode');
-        videoState[id].audioMode = !videoState[id].audioMode;
-        renderCinema();
-        if (videoState[id].audioMode) {
-          var clip = V2.VIDEO_CLIPS.find(function (x) { return x.id === id; });
-          if (clip) speak(clip.quote, false);
-        }
-      };
-    });
-    el.querySelectorAll('[data-vaudio]').forEach(function (b) {
-      b.onclick = function () {
-        var clip = V2.VIDEO_CLIPS.find(function (x) { return x.id === b.getAttribute('data-vaudio'); });
-        if (clip) speak(clip.quote, false);
-      };
-    });
-    el.querySelectorAll('[data-vopt]').forEach(function (b) {
-      b.onclick = function () {
-        var id = b.getAttribute('data-vopt');
-        var oi = Number(b.getAttribute('data-oi'));
-        var clip = V2.VIDEO_CLIPS.find(function (x) { return x.id === id; });
-        var vs = videoState[id];
-        vs.picked = clip.options[oi];
-        vs.checked = true;
-        var ok = vs.picked === clip.answer;
+  }
+
+  var cinemaSession = null;
+  function openCinemaPlayer(clip) {
+    if (!state.doneVideos[clip.id] && !spendEnergy(4)) return;
+    cinemaSession = { clip: clip, audioMode: false, subs: false, picked: null, checked: false, replayN: 0 };
+    openLessonOverlay();
+    renderCinemaOverlay();
+  }
+
+  function renderCinemaOverlay() {
+    var cs = cinemaSession;
+    if (!cs) return;
+    var v = cs.clip;
+    $('lessonProg').style.width = cs.checked ? '100%' : '50%';
+    $('lessonMeta').textContent = '🎬 ' + v.level;
+
+    var embedUrl = 'https://www.youtube.com/embed/' + v.ytId + '?start=' + v.start + '&end=' + v.end + '&rel=0&modestbranding=1&r=' + cs.replayN;
+
+    var mediaHtml = cs.audioMode
+      ? '<div class="card" style="margin:0;padding:12px;background:var(--bg-soft)"><div style="display:flex;align-items:center;gap:12px">' +
+          '<button type="button" class="speak-btn" id="cAudioBtn">🔊</button>' +
+          '<div><b>Аудио-версия сцены (нейроголос)</b><div class="muted" style="font-size:.82rem">Работает даже без YouTube и VPN</div></div>' +
+        '</div></div>'
+      : '<div class="cinema-video-box"><iframe src="' + embedUrl + '" title="' + esc(v.title) + '" allow="accelerometer; autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe></div>';
+
+    $('lessonBody').innerHTML =
+      '<div class="cinema-stage">' +
+        '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px">' +
+          '<h2 class="q-title">' + esc(v.title) + '</h2>' +
+          '<span class="q-badge">' + esc(v.tag) + '</span>' +
+        '</div>' +
+        mediaHtml +
+        '<div class="cinema-bar">' +
+          '<div style="display:flex;gap:6px">' +
+            '<button type="button" class="btn3d sm" id="cReplayBtn">↺ Повтор</button>' +
+            '<button type="button" class="btn3d sm" id="cSubsBtn">' + (cs.subs ? 'Скрыть субтитры' : 'EN / RU') + '</button>' +
+          '</div>' +
+          '<button type="button" class="btn3d sm" id="cModeBtn">' + (cs.audioMode ? '📺 Видео' : '🔊 Аудио-версия') + '</button>' +
+        '</div>' +
+        (cs.subs ? '<div class="cinema-subs"><b>EN:</b> ' + esc(v.enLine) + '<br><span class="muted"><b>RU:</b> ' + esc(v.ruLine) + '</span></div>' : '') +
+        '<div style="font-weight:900;font-size:.94rem">' + esc(v.question) + '</div>' +
+        '<div class="choices">' + v.options.map(function (o, i) {
+          var cls = 'choice-card' + (cs.picked === i ? ' is-sel' : '');
+          if (cs.checked) {
+            if (i === v.answerIndex) cls += ' is-ok';
+            else if (cs.picked === i) cls += ' is-bad';
+          }
+          return '<button type="button" class="' + cls + '" data-copt="' + i + '"><span class="choice-num">' + (i + 1) + '</span><span>' + esc(o) + '</span></button>';
+        }).join('') + '</div>' +
+      '</div>';
+
+    var foot = $('lessonFoot');
+    if (cs.checked) {
+      var ok = cs.picked === v.answerIndex;
+      foot.className = 'lesson-foot ' + (ok ? 'is-ok' : 'is-bad');
+      $('footInner').innerHTML =
+        '<div class="fb-wrap"><div class="fb-title">' + (ok ? '✅ Верно! +25 XP' : '❌ Верный вариант: «' + esc(v.options[v.answerIndex]) + '»') + '</div></div>' +
+        '<button type="button" id="cDoneBtn" class="btn3d ' + (ok ? 'green' : 'blue') + '">К списку клипов</button>';
+      $('cDoneBtn').onclick = function () { closeLesson(); renderCinema(); };
+    } else {
+      foot.className = 'lesson-foot';
+      $('footInner').innerHTML =
+        '<div class="fb-wrap"><span class="muted" style="font-size:.86rem">Выберите правильный ответ по отрывку</span></div>' +
+        '<button type="button" id="cCheckBtn" class="btn3d green"' + (cs.picked === null ? ' disabled' : '') + '>Проверить</button>';
+      $('cCheckBtn').onclick = function () {
+        cs.checked = true;
+        var ok = cs.picked === v.answerIndex;
         chime(ok);
-        if (ok && !state.doneVideos[id]) {
-          state.doneVideos[id] = true;
-          state.xp += 20;
+        if (ok) {
+          if (!state.doneVideos[v.id]) { state.doneVideos[v.id] = true; state.xp += 25; }
           bumpStreak();
-          saveState(); renderTopbar();
+        } else {
+          loseHeart();
         }
-        renderCinema();
+        saveState();
+        renderTopbar();
+        renderCinemaOverlay();
       };
+    }
+
+    if ($('cAudioBtn')) $('cAudioBtn').onclick = function () { speak(v.enLine, false); };
+    $('cReplayBtn').onclick = function () { cs.replayN++; if (cs.audioMode) speak(v.enLine, false); else renderCinemaOverlay(); };
+    $('cSubsBtn').onclick = function () { cs.subs = !cs.subs; renderCinemaOverlay(); };
+    $('cModeBtn').onclick = function () { cs.audioMode = !cs.audioMode; renderCinemaOverlay(); if (cs.audioMode) speak(v.enLine, false); };
+    $('lessonBody').querySelectorAll('[data-copt]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        if (cs.checked) return;
+        cs.picked = Number(b.getAttribute('data-copt'));
+        renderCinemaOverlay();
+      });
     });
   }
 
@@ -588,14 +911,17 @@
     var srsList = Object.keys(state.srs).map(function (k) { return state.srs[k]; });
     var mistakesCount = state.mistakes.length;
     var html = '<div class="card">' +
-      '<div class="hero-snake">' + snakeImg(mistakesCount ? 'oops' : 'happy', 68, true) +
+      '<div class="hero-snake">' + snakeImg(mistakesCount ? 'oops' : 'happy', 64, true) +
         '<div><h2 class="snake-scale-text" style="margin:0">Работа над ошибками</h2><p class="muted" style="margin:4px 0 0">' +
-        (mistakesCount ? 'Накопилось ' + mistakesCount + ' сложных заданий. Быстрая практика восстановит ❤️ жизни и закрепит слова.' : 'Ошибок пока нет — можно повторить изученные слова или восстановить жизни.') +
+        (mistakesCount ? 'Накопилось ' + mistakesCount + ' сложных заданий. Повторение бесплатно (0 ⚡) и заряжает +4 ⚡!' : 'Ошибок пока нет — можно повторить слова (+4 ⚡) или пройти испытание за ❤️ жизнь.') +
         '</p></div></div>' +
-      '<button type="button" id="revDrillBtn" class="btn3d green full">⚡ Тренировка повторения (+2 ❤️)</button>' +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
+        '<button type="button" id="revEnergyBtn" class="btn3d green" style="flex:1">⚡ Повторить слова (+4 ⚡)</button>' +
+        '<button type="button" id="revHeartBtn" class="btn3d blue" style="flex:1">❤️ Восстановить жизнь</button>' +
+      '</div>' +
     '</div>';
 
-    html += '<div class="card"><h3 style="font-family:\'El Messiri\',serif;font-size:1.2rem">Личный словарь (' + srsList.length + ')</h3>';
+    html += '<div class="card"><h3 style="font-family:\'El Messiri\',serif;font-size:1.18rem">Личный словарь (' + srsList.length + ')</h3>';
     if (!srsList.length) {
       html += '<p class="muted">Слова появятся здесь автоматически после первого урока или теста уровня.</p>';
     } else {
@@ -609,216 +935,473 @@
     html += '</div>';
     el.innerHTML = html;
 
-    $('revDrillBtn').addEventListener('click', startMistakeDrill);
+    $('revEnergyBtn').addEventListener('click', startEnergyMistakeDrill);
+    $('revHeartBtn').addEventListener('click', function () { openHeartsModal(false); });
     el.querySelectorAll('[data-say]').forEach(function (b) {
       b.addEventListener('click', function () { speak(b.getAttribute('data-say'), false); });
     });
   }
 
-  /* ==================== 5. Экран «Профиль» (кнопка 👤 в шапке) ==================== */
+  /* ==================== 5. Экран «Профиль» + Вход «Ник + пароль» без ПДн ==================== */
+  function openAuthModal(defaultTab) {
+    var tab = defaultTab || 'login'; // 'login' | 'register' | 'transfer'
+    var sess = AUTH ? AUTH.getSession() : null;
+
+    function renderAuthBox() {
+      var tabsHtml = '<div class="level-tabs" style="margin-bottom:12px">' +
+        '<button type="button" class="level-chip' + (tab === 'login' ? ' is-on' : '') + '" data-atab="login">Войти</button>' +
+        '<button type="button" class="level-chip' + (tab === 'register' ? ' is-on' : '') + '" data-atab="register">Создать профиль</button>' +
+        '<button type="button" class="level-chip' + (tab === 'transfer' ? ' is-on' : '') + '" data-atab="transfer">Код переноса</button>' +
+      '</div>';
+
+      var bodyHtml = '';
+      if (tab === 'transfer') {
+        bodyHtml =
+          '<p class="muted" style="margin:0 0 10px;font-size:.86rem">Зашифрованный код <code>SS1:...</code> позволяет перенести прогресс между Mac, iPhone и планшетом без облака и без ПДн.</p>' +
+          (sess && !sess.isGuest
+            ? '<div class="auth-field"><label class="auth-label">Экспорт профиля «' + esc(sess.displayName) + '»</label>' +
+              '<div class="pw-wrap"><input type="password" id="trExpPass" class="auth-input" placeholder="Пароль от текущего профиля"><button type="button" class="pw-eye" data-eye="trExpPass">👁</button></div>' +
+              '<button type="button" id="trExpBtn" class="btn3d blue sm" style="margin-top:6px">Сгенерировать код переноса</button>' +
+              '<textarea id="trExpOut" class="auth-input" rows="2" readonly placeholder="Здесь появится код SS1:…" style="margin-top:6px;font-size:.78rem"></textarea></div>'
+            : '') +
+          '<div class="auth-field"><label class="auth-label">Импорт кода переноса</label>' +
+            '<textarea id="trImpCode" class="auth-input" rows="2" placeholder="Вставьте код SS1:…"></textarea>' +
+            '<div class="pw-wrap" style="margin-top:6px"><input type="password" id="trImpPass" class="auth-input" placeholder="Пароль от профиля"><button type="button" class="pw-eye" data-eye="trImpPass">👁</button></div>' +
+            '<div id="authErrBox" class="auth-err"></div>' +
+            '<button type="button" id="trImpBtn" class="btn3d green full" style="margin-top:8px">Восстановить прогресс из кода</button>' +
+          '</div>';
+      } else {
+        bodyHtml =
+          '<div class="auth-field">' +
+            '<label class="auth-label" for="authNick">Выдуманный ник</label>' +
+            '<input type="text" id="authNick" class="auth-input" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="snake_hero">' +
+            '<div id="nickHint" class="auth-hint">Латиница, цифры и _ (3–20 символов). Не вводите ФИО, почту или телефон.</div>' +
+          '</div>' +
+          '<div class="auth-field">' +
+            '<label class="auth-label" for="authPass">Пароль</label>' +
+            '<div class="pw-wrap">' +
+              '<input type="password" id="authPass" class="auth-input" autocomplete="' + (tab === 'register' ? 'new-password' : 'current-password') + '" placeholder="Придумайте уникальный пароль">' +
+              '<button type="button" class="pw-eye" data-eye="authPass" aria-label="Показать пароль">👁</button>' +
+            '</div>' +
+          '</div>' +
+          '<div id="authErrBox" class="auth-err"></div>' +
+          '<div class="modal-actions" style="margin-top:10px">' +
+            '<button type="button" id="authSubmitBtn" class="btn3d green full">' + (tab === 'register' ? 'Создать профиль и сохранить прогресс' : 'Войти в профиль') + '</button>' +
+          '</div>' +
+          '<div class="auth-note">🔒 Личные данные не собираются. Запомните пароль — без почты восстановить его не получится.</div>';
+      }
+
+      openModal(
+        '<div class="hero-snake">' + snakeImg('smart', 56, true) +
+          '<div><h2 class="snake-scale-text" style="margin:0">Профиль без ПДн</h2><p class="muted" style="margin:2px 0 0;font-size:.84rem">Клиентское шифрование AES-256-GCM · без email и телефона</p></div></div>' +
+        tabsHtml + bodyHtml +
+        '<div class="modal-actions"><button type="button" id="mCloseAuth" class="btn3d full">Закрыть</button></div>'
+      );
+
+      $('modalBox').querySelectorAll('[data-atab]').forEach(function (b) {
+        b.onclick = function () { tab = b.getAttribute('data-atab'); renderAuthBox(); };
+      });
+      $('modalBox').querySelectorAll('[data-eye]').forEach(function (b) {
+        b.onclick = function () {
+          var inp = $(b.getAttribute('data-eye'));
+          if (inp) inp.type = inp.type === 'password' ? 'text' : 'password';
+        };
+      });
+      $('mCloseAuth').onclick = closeModal;
+
+      if (tab === 'transfer') {
+        if ($('trExpBtn')) $('trExpBtn').onclick = async function () {
+          try {
+            var code = await AUTH.exportTransferCode(sess.displayName, $('trExpPass').value, state);
+            $('trExpOut').value = code;
+            $('trExpOut').select();
+            try { await navigator.clipboard.writeText(code); } catch (e) {}
+            $('authErrBox').textContent = '';
+          } catch (err) { $('authErrBox').textContent = err.message; }
+        };
+        $('trImpBtn').onclick = async function () {
+          try {
+            var res = await AUTH.importTransferCode($('trImpCode').value, $('trImpPass').value);
+            state = Object.assign(defaultState(), res.state);
+            saveState(); applyTheme(); renderTopbar(); closeModal(); showView('profile');
+          } catch (err) { $('authErrBox').textContent = err.message; }
+        };
+      } else {
+        var nickInp = $('authNick');
+        var nickHint = $('nickHint');
+        nickInp.addEventListener('input', function () {
+          var v = AUTH.validateNick(nickInp.value);
+          if (!nickInp.value.trim()) {
+            nickInp.classList.remove('is-err');
+            nickHint.className = 'auth-hint';
+            nickHint.textContent = 'Латиница, цифры и _ (3–20 символов). Не вводите ФИО, почту или телефон.';
+          } else if (!v.ok) {
+            nickInp.classList.add('is-err');
+            nickHint.className = 'auth-err';
+            nickHint.textContent = v.msg;
+          } else {
+            nickInp.classList.remove('is-err');
+            nickHint.className = 'auth-hint';
+            nickHint.textContent = '✓ Ник подходит (личных данных нет).';
+          }
+        });
+        $('authSubmitBtn').onclick = async function () {
+          $('authErrBox').textContent = '';
+          try {
+            var res = await AUTH.registerOrLogin(nickInp.value, $('authPass').value, tab, state);
+            state = Object.assign(defaultState(), res.state);
+            saveState(); applyTheme(); renderTopbar(); closeModal(); showView('profile');
+          } catch (err) {
+            $('authErrBox').textContent = err.message || 'Неверный ник или пароль';
+          }
+        };
+      }
+    }
+    renderAuthBox();
+  }
+
   function renderProfile() {
     var el = $('view-profile');
+    var sess = AUTH ? AUTH.getSession() : null;
+    var profiles = AUTH ? AUTH.listProfiles() : [];
     var doneCount = Object.keys(state.completed).length;
     var sitCount = Object.keys(state.doneSituations || {}).length;
     var vidCount = Object.keys(state.doneVideos || {}).length;
-    el.innerHTML =
+
+    var accountBanner = sess && !sess.isGuest
+      ? '<div class="card">' +
+          '<div class="hero-snake">' + snakeImg('happy', 58, true) +
+            '<div><h3 style="margin:0">Профиль: ' + esc(sess.displayName) + '</h3>' +
+            '<p class="muted" style="margin:2px 0 0;font-size:.84rem">Прогресс защищён шифрованием без ПДн · готов к переносу между устройствами</p></div></div>' +
+          '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
+            '<button type="button" id="profTransferBtn" class="btn3d blue sm">🔑 Код переноса</button>' +
+            '<button type="button" id="profSwitchBtn" class="btn3d sm">Сменить профиль</button>' +
+            '<button type="button" id="profLogoutBtn" class="btn3d coral sm">Выйти в гостя</button>' +
+          '</div>' +
+        '</div>'
+      : '<div class="card">' +
+          '<div class="hero-snake">' + snakeImg('smart', 58, true) +
+            '<div><h3 style="margin:0">Гостевой режим (только это устройство)</h3>' +
+            '<p class="muted" style="margin:2px 0 0;font-size:.84rem">Создайте выдуманный ник + пароль без почты и ФИО, чтобы разделять профили и переносить прогресс.</p></div></div>' +
+          '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
+            '<button type="button" id="profLoginBtn" class="btn3d green sm">Войти</button>' +
+            '<button type="button" id="profRegBtn" class="btn3d blue sm">Создать профиль</button>' +
+            '<button type="button" id="profTransferBtn" class="btn3d sm">🔑 Вставить код</button>' +
+          '</div>' +
+          (profiles.length ? '<div class="profile-chip-row">' + profiles.map(function (p) {
+            return '<button type="button" class="profile-chip" data-pchip="' + esc(p.displayName) + '">👤 ' + esc(p.displayName) + '</button>';
+          }).join('') + '</div>' : '') +
+        '</div>';
+
+    el.innerHTML = accountBanner +
       '<div class="card">' +
-        '<div class="hero-snake">' + snakeImg('idle', 76, true) +
-          '<div><h2 class="snake-scale-text" style="margin:0">Ваш профиль SnakeSpeak</h2><p class="muted" style="margin:4px 0 0">Уровень <b>' + state.level + '</b> · тест доступен в любой момент</p></div></div>' +
+        '<div class="hero-snake">' + snakeImg('idle', 68, true) +
+          '<div><h2 class="snake-scale-text" style="margin:0">Прогресс SnakeSpeak</h2><p class="muted" style="margin:4px 0 0">Уровень <b>' + state.level + '</b> · XP: <b>' + state.xp + '</b></p></div></div>' +
         '<div class="grid-2">' +
           '<div class="stat-box"><span class="stat-val" style="color:var(--blue)">' + state.level + '</span><span class="stat-lbl">Текущий уровень</span></div>' +
-          '<div class="stat-box"><span class="stat-val" style="color:var(--green)">⚡ ' + state.xp + '</span><span class="stat-lbl">Очков опыта (XP)</span></div>' +
-          '<div class="stat-box"><span class="stat-val" style="color:var(--amber)">🔥 ' + state.streak + '</span><span class="stat-lbl">Серия дней</span></div>' +
-          '<div class="stat-box"><span class="stat-val">' + doneCount + '/' + DATA.UNITS.length + '</span><span class="stat-lbl">Тем (' + sitCount + ' диалогов · ' + vidCount + ' видео)</span></div>' +
-        '</div>' +
-      '</div>' +
-      '<div class="card">' +
-        '<h3>Прогресс и уровень</h3>' +
-        '<div class="modal-actions">' +
-          '<button type="button" id="profTestBtn" class="btn3d blue full">🎓 Пройти тест на определение уровня</button>' +
+          '<div class="stat-box"><span class="stat-val" style="color:var(--green)">★ ' + state.xp + '</span><span class="stat-lbl">Очков опыта (XP)</span></div>' +
+          '<div class="stat-box"><span class="stat-val" style="color:var(--amber)">⚡ ' + state.energy + '/' + ENERGY_MAX + '</span><span class="stat-lbl">Энергия (+1/мин)</span></div>' +
+          '<div class="stat-box"><span class="stat-val" style="color:var(--coral)">❤️ ' + state.hearts + '/' + HEARTS_MAX + '</span><span class="stat-lbl">Жизни (+1/час)</span></div>' +
+          '<div class="stat-box"><span class="stat-val">' + doneCount + ' / ' + DATA.UNITS.length + '</span><span class="stat-lbl">Блоков пути</span></div>' +
+          '<div class="stat-box"><span class="stat-val">' + sitCount + ' / ' + V2.DIALOGUES.length + ' · ' + vidCount + '</span><span class="stat-lbl">Ситуации · Клипы</span></div>' +
         '</div>' +
       '</div>' +
       '<div class="card">' +
         '<h3>Настройки</h3>' +
-        '<div class="modal-actions">' +
-          '<button type="button" id="profThemeBtn" class="btn3d full">Тема: ' + (state.theme === 'dark' ? 'Тёмная 🌙' : 'Светлая ☀️') + ' (переключить)</button>' +
-          '<button type="button" id="profSpeedBtn" class="btn3d full">Скорость озвучки: ' + (state.slowDefault ? 'Медленная 0.72× 🐢' : 'Обычная 1.0× 🔊') + '</button>' +
-          '<button type="button" id="profSoundBtn" class="btn3d full">Звуковые эффекты: ' + (state.soundOn ? 'Вкл. 🔔' : 'Выкл. 🔕') + '</button>' +
-          '<button type="button" id="profResetBtn" class="btn3d coral full">Сбросить весь прогресс</button>' +
+        '<div class="modal-actions" style="margin-top:8px">' +
+          '<button type="button" id="profTestBtn" class="btn3d blue full">🎓 Пройти тест уровня (0 ⚡)</button>' +
+          '<button type="button" id="profThemeBtn" class="btn3d full">' + (state.theme === 'dark' ? '☀️ Светлая тема' : '🌙 Тёмная тема') + '</button>' +
+          '<button type="button" id="profSoundBtn" class="btn3d full">' + (state.soundOn ? '🔊 Звуки включены' : '🔇 Звуки выключены') + '</button>' +
+          '<button type="button" id="profResetBtn" class="btn3d coral full">Сбросить прогресс текущего профиля</button>' +
         '</div>' +
       '</div>';
 
+    if ($('profLoginBtn')) $('profLoginBtn').onclick = function () { openAuthModal('login'); };
+    if ($('profRegBtn')) $('profRegBtn').onclick = function () { openAuthModal('register'); };
+    if ($('profTransferBtn')) $('profTransferBtn').onclick = function () { openAuthModal('transfer'); };
+    if ($('profSwitchBtn')) $('profSwitchBtn').onclick = function () { openAuthModal('login'); };
+    if ($('profLogoutBtn')) $('profLogoutBtn').onclick = function () {
+      AUTH.logout();
+      state = loadState();
+      applyTheme(); renderTopbar(); renderProfile();
+    };
+    el.querySelectorAll('[data-pchip]').forEach(function (c) {
+      c.onclick = function () { openAuthModal('login'); setTimeout(function () { if ($('authNick')) $('authNick').value = c.getAttribute('data-pchip'); }, 20); };
+    });
+
     $('profTestBtn').onclick = startPlacementTest;
     $('profThemeBtn').onclick = function () { state.theme = state.theme === 'dark' ? 'light' : 'dark'; saveState(); applyTheme(); renderProfile(); };
-    $('profSpeedBtn').onclick = function () { state.slowDefault = !state.slowDefault; saveState(); renderProfile(); };
     $('profSoundBtn').onclick = function () { state.soundOn = !state.soundOn; saveState(); renderProfile(); };
     $('profResetBtn').onclick = function () {
       openModal(
-        '<h2>Сбросить прогресс?</h2><p class="muted">Обнулятся уровень, XP, серия дней, диалоги и словарь.</p>' +
-        '<div class="modal-actions">' +
-          '<button type="button" id="mDoReset" class="btn3d coral full">Да, сбросить</button>' +
-          '<button type="button" id="mCancelReset" class="btn3d full">Отмена</button>' +
-        '</div>'
+        '<div class="hero-snake">' + snakeImg('oops', 64, true) + '<div><h2 class="snake-scale-text">Сбросить прогресс?</h2><p class="muted" style="margin:4px 0 0">Уроки, словарь и очки текущего профиля будут очищены.</p></div></div>' +
+        '<div class="modal-actions"><button type="button" id="mDoReset" class="btn3d coral full">Да, сбросить</button><button type="button" id="mNoReset" class="btn3d full">Отмена</button></div>'
       );
       $('mDoReset').onclick = function () {
         var keepTheme = state.theme;
         state = defaultState(); state.theme = keepTheme; state.onboarded = true;
         saveState(); renderTopbar(); closeModal(); showView('path');
       };
-      $('mCancelReset').onclick = closeModal;
+      $('mNoReset').onclick = closeModal;
     };
   }
 
-  /* ==================== Модалки ==================== */
+  /* ==================== Модалки (приветствие, шпаргалка) ==================== */
   function openModal(html) { $('modalBox').innerHTML = html; $('modalBack').hidden = false; }
   function closeModal() { $('modalBack').hidden = true; }
-  $('modalBack').addEventListener('click', function (e) { if (e.target === $('modalBack')) closeModal(); });
 
   function openGuideModal(unitId) {
     var u = DATA.UNITS.find(function (x) { return x.id === unitId; });
     if (!u) return;
-    var rules = u.guide.map(function (r) { return '<div class="rule-item">' + r + '</div>'; }).join('');
-    var words = u.words.map(function (w) { return '<span style="display:inline-block;margin:3px 6px 3px 0;padding:4px 9px;border-radius:10px;background:var(--bg-soft);border:1px solid var(--border);font-size:.86rem"><b>' + esc(w.en) + '</b> — ' + esc(w.ru) + '</span>'; }).join('');
+    var cost = unitEnergyCost(u);
+    var rules = u.guide.rules.map(function (r) { return '<div class="rule-item">💡 ' + esc(r) + '</div>'; }).join('');
+    var words = u.words.map(function (w) {
+      return '<div class="word-row"><div><div class="word-en">' + esc(w.en) + ' <span class="word-tr">' + esc(w.tr || '') + '</span></div><div class="word-ru">' + esc(w.ru) + '</div></div>' +
+        '<button type="button" class="speak-btn" data-say="' + esc(w.en) + '" aria-label="Озвучить">🔊</button></div>';
+    }).join('');
     openModal(
-      '<div class="hero-snake">' + snakeImg('smart', 72, true) + '<div><div class="q-badge">Шпаргалка · ' + u.level + '</div><h2 class="snake-scale-text" style="margin:6px 0 0">' + esc(u.title) + '</h2></div></div>' +
-      rules +
-      '<h3 style="margin:12px 0 6px">Ключевые слова</h3><div>' + words + '</div>' +
-      '<div class="modal-actions"><button type="button" id="mGuideClose" class="btn3d green full">Понятно, поехали!</button></div>'
+      '<div class="hero-snake">' + snakeImg('smart', 64, true) + '<div><div class="q-badge">' + u.level + ' · Шпаргалка</div><h2 class="snake-scale-text" style="margin:4px 0 0">' + esc(u.guide.title) + '</h2></div></div>' +
+      rules + '<h3 style="margin:12px 0 6px">Слова и фразы</h3>' + words +
+      '<div class="modal-actions"><button type="button" id="mGoLesson" class="btn3d green full">Начать урок (' + cost + ' ⚡)</button><button type="button" id="mCloseGuide" class="btn3d full">Закрыть</button></div>'
     );
-    $('mGuideClose').onclick = closeModal;
+    $('modalBox').querySelectorAll('[data-say]').forEach(function (b) { b.onclick = function () { speak(b.getAttribute('data-say'), false); }; });
+    $('mGoLesson').onclick = function () { closeModal(); startUnitLesson(u); };
+    $('mCloseGuide').onclick = closeModal;
   }
 
   function showWelcomeModal() {
     openModal(
-      '<div style="text-align:center">' + snakeImg('idle', 112, true) +
-      '<h2 class="snake-scale-text" style="margin-top:10px;font-size:1.5rem">Добро пожаловать в SnakeSpeak!</h2>' +
-      '<p class="muted">Живая нейро-озвучка, <b>голосовые диалоги</b> в реальных ситуациях, <b>кино и мемы</b> и путь от <b>A0</b> до <b>B1</b>.</p></div>' +
+      '<div style="text-align:center">' + snakeImg('greet', 96, true) +
+      '<h2 class="snake-scale-text" style="margin:8px 0 6px">Добро пожаловать в SnakeSpeak!</h2>' +
+      '<p class="muted" style="margin:0 0 12px">Учите английский с нуля до B1: уроки, голосовые диалоги и живые клипы. Стартовый запас — <b>20 ⚡</b> и <b>5 ❤️</b>.</p></div>' +
       '<div class="modal-actions">' +
-        '<button type="button" id="wStartZero" class="btn3d green full">🚀 Начать с нуля (A0)</button>' +
-        '<button type="button" id="wStartTest" class="btn3d blue full">🎓 Пройти тест на уровень</button>' +
+        '<button type="button" id="wStartA0" class="btn3d green full">🌱 Начать с нуля (A0)</button>' +
+        '<button type="button" id="wStartTest" class="btn3d blue full">🎓 Пройти тест уровня (0 ⚡)</button>' +
       '</div>'
     );
-    $('wStartZero').onclick = function () { state.onboarded = true; saveState(); closeModal(); renderPath(); };
+    $('wStartA0').onclick = function () { state.onboarded = true; saveState(); closeModal(); showView('path'); };
     $('wStartTest').onclick = function () { state.onboarded = true; saveState(); closeModal(); startPlacementTest(); };
   }
 
-  function showZeroHeartsModal() {
-    openModal(
-      '<div style="text-align:center">' + snakeImg('oops', 100, true) +
-      '<h2 style="margin-top:8px">Жизни закончились — ничего страшного!</h2>' +
-      '<p class="muted">Никаких платных блокировок: сделайте короткую практику ошибок (3–5 карточек), и мы сразу восстановим ❤️ жизни.</p></div>' +
-      '<div class="modal-actions">' +
-        '<button type="button" id="zhPractice" class="btn3d green full">❤️ Восстановить практикой ошибок</button>' +
-        '<button type="button" id="zhClose" class="btn3d full">Вернуться на карту</button>' +
-      '</div>'
-    );
-    $('zhPractice').onclick = function () { closeModal(); startMistakeDrill(); };
-    $('zhClose').onclick = function () { closeModal(); closeLesson(); };
-  }
-
-  /* ==================== Движок уроков и адаптивного теста ==================== */
+  /* ==================== 6. Движок уроков, блица ⚡ и испытаний ❤️ (100dvh без скролла) ==================== */
   var session = null;
+  var questionTimerId = null;
 
+  function clearQuestionTimer() {
+    if (questionTimerId) { clearInterval(questionTimerId); questionTimerId = null; }
+  }
   function openLessonOverlay() { $('lessonOverlay').hidden = false; }
   function closeLesson() {
+    clearQuestionTimer();
     if (window.LQ_VOSK) window.LQ_VOSK.stop();
+    if (currentAudio) { try { currentAudio.pause(); } catch (e) {} currentAudio = null; }
     $('lessonOverlay').hidden = true;
     session = null;
+    dlgSession = null;
+    cinemaSession = null;
     renderTopbar();
-    showView(currentView);
   }
   $('lessonClose').addEventListener('click', closeLesson);
 
   function startUnitLesson(unit) {
-    if (state.hearts <= 0) { showZeroHeartsModal(); return; }
-    var queue = unit.lessons.map(function (q) { return Object.assign({}, q); });
-    session = {
-      kind: 'unit', unit: unit, queue: queue, totalInitial: queue.length,
-      index: 0, correctCount: 0, mistakes: [], reviewPhase: false,
-      answered: false, selected: null, pickedTiles: [], pairState: null
-    };
+    tickEconomy();
+    if (state.hearts <= 0) { openHeartsModal(true); return; }
+    var cost = unitEnergyCost(unit);
+    if (!spendEnergy(cost)) return;
+    var qs = unit.lessons.filter(function (q) { return !(q.type === 'listen' && Date.now() < state.audioSkipUntil); });
+    session = { kind: 'unit', unit: unit, queue: qs, index: 0, mistakes: 0, answered: false, pickedTiles: [], selected: null };
     openLessonOverlay();
     renderQuestion();
   }
 
-  function startMistakeDrill() {
+  function startEnergyMistakeDrill() {
     var pool = [];
-    state.mistakes.slice(-5).forEach(function (m) { if (m.raw) pool.push(Object.assign({}, m.raw)); });
-    if (pool.length < 4) {
-      var u0 = DATA.UNITS.find(function (u) { return u.level === state.level; }) || DATA.UNITS[0];
-      u0.lessons.slice(0, 5 - pool.length).forEach(function (q) { if (q.type !== 'pairs') pool.push(Object.assign({}, q)); });
+    if (state.mistakes.length) pool = state.mistakes.slice(0, 3);
+    if (pool.length < 3) {
+      DATA.UNITS.forEach(function (u) {
+        u.lessons.forEach(function (q) { if (q.type === 'choice' || q.type === 'tiles') pool.push(q); });
+      });
     }
-    session = {
-      kind: 'drill', queue: pool.slice(0, 5), totalInitial: Math.min(5, pool.length),
-      index: 0, correctCount: 0, mistakes: [], answered: false, selected: null, pickedTiles: [], pairState: null
-    };
+    session = { kind: 'energy-drill', queue: shuffle(pool).slice(0, 3), index: 0, mistakes: 0, answered: false, pickedTiles: [], selected: null };
     openLessonOverlay();
     renderQuestion();
   }
 
+  function startEnergyBlitz() {
+    var words = [];
+    DATA.UNITS.forEach(function (u) { (u.words || []).forEach(function (w) { words.push(w); }); });
+    var picked = shuffle(words).slice(0, 5);
+    var qs = picked.map(function (w) {
+      var wrong = shuffle(words.filter(function (x) { return x.ru !== w.ru; })).slice(0, 3).map(function (x) { return x.ru; });
+      return { type: 'choice', prompt: 'Быстро переведите: «' + w.en + '»', speak: w.en, options: shuffle([w.ru].concat(wrong)), answer: w.ru };
+    });
+    session = { kind: 'blitz', queue: qs, index: 0, correct: 0, mistakes: 0, deadline: Date.now() + 30000, answered: false, pickedTiles: [], selected: null };
+    openLessonOverlay();
+    renderQuestion();
+    clearQuestionTimer();
+    questionTimerId = setInterval(function () {
+      if (!session || session.kind !== 'blitz') { clearQuestionTimer(); return; }
+      var left = Math.max(0, Math.ceil((session.deadline - Date.now()) / 1000));
+      if ($('lessonMeta')) $('lessonMeta').textContent = '⏱ ' + left + 'с · ' + session.correct + '/5';
+      if (left <= 0) { clearQuestionTimer(); finishBlitz(); }
+    }, 250);
+  }
+
+  function finishBlitz() {
+    clearQuestionTimer();
+    var ok = session && session.correct >= 4;
+    if (ok) addEnergy(5);
+    chime(ok);
+    openModal(
+      '<div style="text-align:center">' + snakeImg(ok ? 'happy' : 'oops', 92, true) +
+      '<h2 class="snake-scale-text" style="margin-top:6px">' + (ok ? 'Блиц пройден! +5 ⚡' : 'Немного не хватило') + '</h2>' +
+      '<p class="muted">Верных ответов: <b>' + (session ? session.correct : 0) + ' из 5</b>' + (ok ? '. Энергия пополнена!' : '. Для +5 ⚡ нужно минимум 4 верных за 30 секунд.') + '</p></div>' +
+      '<div class="modal-actions"><button type="button" id="mBlitzDone" class="btn3d green full">Готово</button></div>'
+    );
+    $('mBlitzDone').onclick = function () { closeModal(); closeLesson(); };
+  }
+
+  /* ---- Испытания за ❤️ жизнь (0 ошибок, 25с на вопрос в Идеальной серии, 3 ступени в Испытании змейки) ---- */
+  function startHeartPerfectRun() {
+    if (manualHeartsUsed24h() >= HEART_CAP_24H) { openHeartsModal(false); return; }
+    var tilesPool = [], listenPool = [], typePool = [];
+    DATA.UNITS.forEach(function (u) {
+      u.lessons.forEach(function (q) {
+        if (q.type === 'tiles') tilesPool.push(q);
+        else if (q.type === 'listen') listenPool.push(q);
+        else if (q.type === 'type') typePool.push(q);
+      });
+    });
+    var qs = []
+      .concat(shuffle(tilesPool).slice(0, 2))
+      .concat(shuffle(listenPool).slice(0, 1))
+      .concat(shuffle(typePool).slice(0, 2));
+    if (qs.length < 5) {
+      DATA.UNITS.forEach(function (u) { u.lessons.forEach(function (q) { if (qs.length < 5 && q.type === 'choice') qs.push(q); }); });
+    }
+    session = { kind: 'heart-perfect', queue: qs.slice(0, 5), index: 0, mistakes: 0, qLimitSec: 25, answered: false, pickedTiles: [], selected: null };
+    openLessonOverlay();
+    renderQuestion();
+  }
+
+  function startHeartSnakeTrial() {
+    if (manualHeartsUsed24h() >= HEART_CAP_24H) { openHeartsModal(false); return; }
+    var trials = [
+      {
+        type: 'tiles',
+        prompt: 'Ступень 1/3 · Соберите предложение без ошибок: «Я бы хотел чашку кофе, пожалуйста»',
+        bank: ['I', 'would', 'like', 'a', 'cup', 'of', 'coffee', 'please', 'tea', 'want'],
+        answer: 'I would like a cup of coffee please'
+      },
+      {
+        type: 'type',
+        prompt: 'Ступень 2/3 · Аудиодиктант: прослушайте и напишите фразу по-английски',
+        speak: 'Could you speak a bit slower please',
+        hint: '6–7 слов (вежливая просьба говорить медленнее)',
+        accept: ['Could you speak a bit slower please', 'Could you speak slower please', 'Could you speak a little slower please']
+      },
+      {
+        type: 'type',
+        prompt: 'Ступень 3/3 · Найдите ошибку и напишите правильно: «She don\'t like coffee»',
+        hint: 'Исправьте форму глагола для she (3-е лицо ед. ч.)',
+        accept: ["She doesn't like coffee", 'She does not like coffee']
+      }
+    ];
+    session = { kind: 'heart-trial', queue: trials, index: 0, mistakes: 0, answered: false, pickedTiles: [], selected: null };
+    openLessonOverlay();
+    renderQuestion();
+  }
+
+  function failHeartChallenge(reason) {
+    clearQuestionTimer();
+    chime(false);
+    openModal(
+      '<div style="text-align:center">' + snakeImg('oops', 92, true) +
+      '<h2 class="snake-scale-text" style="margin-top:6px">Испытание прервано</h2>' +
+      '<p class="muted">' + esc(reason) + ' В испытании за ❤️ жизнь нельзя допускать ошибок — попробуйте снова!</p></div>' +
+      '<div class="modal-actions"><button type="button" id="mFailH" class="btn3d blue full">Понятно</button></div>'
+    );
+    $('mFailH').onclick = function () { closeModal(); closeLesson(); };
+  }
+
+  function winHeartChallenge() {
+    clearQuestionTimer();
+    var ok = grantManualHeart();
+    chime(true);
+    openModal(
+      '<div style="text-align:center">' + snakeImg('happy', 96, true) +
+      '<h2 class="snake-scale-text" style="margin-top:6px">' + (ok ? 'Идеально! +1 ❤️' : 'Испытание пройдено!') + '</h2>' +
+      '<p class="muted">' + (ok ? 'Восстановлено за 24 ч: ' + manualHeartsUsed24h() + ' / ' + HEART_CAP_24H + ' ❤️.' : 'Дневной лимит 5 / 5 ❤️ уже достигнут.') + '</p></div>' +
+      '<div class="modal-actions"><button type="button" id="mWinH" class="btn3d green full">Продолжить</button></div>'
+    );
+    $('mWinH').onclick = function () { closeModal(); closeLesson(); };
+  }
+
+  /* ---- Тест уровня (0 ⚡) ---- */
   function startPlacementTest() {
-    session = {
-      kind: 'placement', bandIdx: 1, usedIds: {}, asked: 0, maxQ: 12,
-      scoreByBand: { A0: [0, 0], A1: [0, 0], A2: [0, 0], B1: [0, 0] },
-      streakOk: 0, currentQ: null, answered: false, selected: null, pickedTiles: [], pairState: null
-    };
+    var byLv = { A0: [], A1: [], A2: [], B1: [] };
+    DATA.PLACEMENT_BANK.forEach(function (q) { if (byLv[q.level]) byLv[q.level].push(q); });
+    Object.keys(byLv).forEach(function (k) { byLv[k] = shuffle(byLv[k]); });
+    session = { kind: 'placement', byLv: byLv, curLvIdx: 0, asked: 0, maxQ: 8, okByLv: { A0: 0, A1: 0, A2: 0, B1: 0 }, answered: false, pickedTiles: [], selected: null };
     openLessonOverlay();
     nextPlacementQuestion();
   }
 
   function nextPlacementQuestion() {
     if (session.asked >= session.maxQ) { finishPlacementTest(); return; }
-    var q = null;
-    var order = [session.bandIdx, session.bandIdx + 1, session.bandIdx - 1, 0, 1, 2, 3];
-    for (var i = 0; i < order.length; i++) {
-      var bi = order[i];
-      if (bi < 0 || bi > 3) continue;
-      var lv = LEVEL_ORDER[bi];
-      var cand = DATA.PLACEMENT_BANK[lv].find(function (item) { return !session.usedIds[item.id]; });
-      if (cand) { q = Object.assign({}, cand); session.usedIds[cand.id] = true; break; }
+    var lv = LEVEL_ORDER[session.curLvIdx];
+    var q = session.byLv[lv].pop();
+    if (!q) {
+      for (var i = 0; i < LEVEL_ORDER.length; i++) {
+        if (session.byLv[LEVEL_ORDER[i]].length) { q = session.byLv[LEVEL_ORDER[i]].pop(); break; }
+      }
     }
     if (!q) { finishPlacementTest(); return; }
     session.currentQ = q;
-    session.answered = false; session.selected = null; session.pickedTiles = [];
     renderQuestion();
   }
 
-  function currentQuestionObj() {
-    if (!session) return null;
-    return session.kind === 'placement' ? session.currentQ : session.queue[session.index];
-  }
-
   function renderQuestion() {
-    var q = currentQuestionObj();
-    if (!q) { finishLesson(); return; }
-    if (q.type === 'listen' && Date.now() < (state.audioSkipUntil || 0)) {
-      if (session.kind === 'placement') { session.asked++; nextPlacementQuestion(); return; }
-      session.index++; renderQuestion(); return;
+    clearQuestionTimer();
+    var q = session.kind === 'placement' ? session.currentQ : session.queue[session.index];
+    if (!q) {
+      if (session.kind === 'blitz') finishBlitz();
+      else if (session.kind === 'heart-perfect' || session.kind === 'heart-trial') winHeartChallenge();
+      else finishLesson();
+      return;
     }
+    session.currentQ = q;
+    session.answered = false;
+    session.selected = null;
+    session.pickedTiles = [];
 
-    session.answered = false; session.selected = null; session.pickedTiles = []; session.pairState = null;
+    var total = session.kind === 'placement' ? session.maxQ : session.queue.length;
+    var cur = session.kind === 'placement' ? session.asked : session.index;
+    $('lessonProg').style.width = Math.round((cur / total) * 100) + '%';
 
-    var prog = session.kind === 'placement'
-      ? Math.round(session.asked / session.maxQ * 100)
-      : Math.round(session.index / Math.max(1, session.queue.length) * 100);
-    $('lessonProg').style.width = prog + '%';
-
-    var meta = $('lessonMeta');
-    if (session.kind === 'placement') { meta.className = 'stat-pill level'; meta.textContent = '🎓 ' + q.level + ' · ' + (session.asked + 1) + '/' + session.maxQ; }
-    else if (session.kind === 'drill') { meta.className = 'stat-pill xp'; meta.textContent = '🔁 Повтор'; }
-    else { meta.className = 'stat-pill hearts'; meta.textContent = '❤️ ' + state.hearts; }
+    if (session.kind === 'placement') $('lessonMeta').textContent = '🎓 ' + (cur + 1) + '/' + total;
+    else if (session.kind === 'blitz') $('lessonMeta').textContent = '⏱ ' + Math.max(0, Math.ceil((session.deadline - Date.now()) / 1000)) + 'с · ' + session.correct + '/5';
+    else if (session.kind === 'heart-perfect') {
+      var leftSec = session.qLimitSec || 25;
+      $('lessonMeta').textContent = '🎯 ' + (cur + 1) + '/5 · ' + leftSec + 'с';
+      questionTimerId = setInterval(function () {
+        if (!session || session.answered) { clearQuestionTimer(); return; }
+        leftSec--;
+        if ($('lessonMeta')) $('lessonMeta').textContent = '🎯 ' + (cur + 1) + '/5 · ' + leftSec + 'с';
+        if (leftSec <= 0) failHeartChallenge('Время на вопрос (25 сек) вышло.');
+      }, 1000);
+    } else if (session.kind === 'heart-trial') $('lessonMeta').textContent = '🐍 ' + (cur + 1) + '/3 · 0 ошибок';
+    else if (session.kind === 'energy-drill') $('lessonMeta').textContent = '⚡ ' + (cur + 1) + '/' + total;
+    else $('lessonMeta').textContent = '❤️ ' + state.hearts;
 
     var body = $('lessonBody');
-    var badgeTxt = session.kind === 'placement'
-      ? 'Тест уровня · сложность ' + q.level
-      : session.reviewPhase ? 'Работа над ошибками' : (q.type === 'listen' ? 'Аудирование (нейроголос)' : q.type === 'pairs' ? 'Пары слов' : q.type === 'tiles' ? 'Сборка фразы' : q.type === 'type' ? 'Ввод ответа' : 'Выбор ответа');
+    var badge = session.kind === 'placement' ? 'Тест · ' + q.level :
+      session.kind === 'blitz' ? '⚡ Блиц змейки' :
+      session.kind === 'heart-perfect' ? '🎯 Идеальная серия (0 ошибок)' :
+      session.kind === 'heart-trial' ? '🐍 Испытание змейки' :
+      q.type === 'listen' ? '🎧 Аудирование' : q.type === 'tiles' ? '🧩 Соберите фразу' : q.type === 'pairs' ? '🔗 Найдите пары' : q.type === 'type' ? '⌨️ Введите ответ' : '✨ Выбор ответа';
 
-    var html = '<div class="q-badge">' + esc(badgeTxt) + '</div>';
-    if (session.kind === 'placement') {
-      html += '<div style="display:flex;align-items:center;gap:12px">' + snakeImg('smart', 58, true) + '<h2 class="q-title">' + esc(q.prompt) + '</h2></div>';
-    } else {
-      html += '<h2 class="q-title">' + esc(q.prompt) + '</h2>';
-    }
+    var html = '<div class="q-badge">' + esc(badge) + '</div><h2 class="q-title">' + esc(q.prompt) + '</h2>';
 
     if (q.type === 'choice') {
       if (q.speak) html += '<div class="q-prompt-box"><button type="button" class="speak-btn" id="qSpeakBtn" aria-label="Прослушать">🔊</button><span class="q-prompt-text">' + esc(q.speak) + '</span></div>';
@@ -836,7 +1419,9 @@
         var lopts = shuffle(q.options); session._opts = lopts;
         html += '<div class="choices">' + lopts.map(function (o, i) { return '<button type="button" class="choice-card" data-opt="' + i + '"><span class="choice-num">' + (i + 1) + '</span><span>' + esc(o) + '</span></button>'; }).join('') + '</div>';
       }
-      html += '<button type="button" id="skipAudioBtn" class="link-muted">Не могу сейчас слушать (пропустить на 15 мин)</button>';
+      if (session.kind === 'unit' || session.kind === 'placement') {
+        html += '<button type="button" id="skipAudioBtn" class="link-muted">Не могу сейчас слушать (пропустить на 15 мин)</button>';
+      }
     } else if (q.type === 'tiles') {
       if (q.speak) html += '<div class="audio-controls"><button type="button" class="btn3d sm" id="qSpeakBtn">🔊 Послушать подсказку</button></div>';
       var tbank = shuffle(q.bank); session._bank = tbank;
@@ -847,7 +1432,8 @@
       session.pairState = { selL: null, selR: null, matched: 0, total: q.pairs.length };
       html += '<div class="pairs-grid"><div class="pairs-col">' + lefts.map(function (x) { return '<button type="button" class="pair-btn" data-pl="' + x.id + '">' + esc(x.text) + '</button>'; }).join('') + '</div><div class="pairs-col">' + rights.map(function (x) { return '<button type="button" class="pair-btn" data-pr="' + x.id + '">' + esc(x.text) + '</button>'; }).join('') + '</div></div>';
     } else if (q.type === 'type') {
-      if (q.hint) html += '<p class="muted" style="margin:0">Подсказка: ' + esc(q.hint) + '</p>';
+      if (q.speak) html += '<div class="audio-controls"><button type="button" class="speak-btn speak-btn-lg" id="qSpeakBtn" aria-label="Прослушать">🔊</button><button type="button" class="btn3d sm" id="qSlowBtn">🐢 0.7×</button></div>';
+      if (q.hint) html += '<p class="muted" style="margin:0;font-size:.86rem">Подсказка: ' + esc(q.hint) + '</p>';
       html += '<input type="text" id="typeInput" class="type-input" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Введите ответ на английском…">';
     }
 
@@ -867,6 +1453,7 @@
           body.querySelectorAll('.choice-card').forEach(function (x) { x.classList.remove('is-sel'); });
           c.classList.add('is-sel');
           session.selected = session._opts[Number(c.getAttribute('data-opt'))];
+          if (session.kind === 'blitz') { checkAnswer(); return; }
           renderFootReady(true);
         });
       });
@@ -881,7 +1468,7 @@
       inp.addEventListener('keydown', function (e) { if (e.key === 'Enter' && !session.answered && inp.value.trim()) checkAnswer(); });
     }
 
-    if (q.type === 'listen') setTimeout(function () { speak(q.speak, false); }, 180);
+    if (q.type === 'listen' || (q.type === 'type' && q.speak)) setTimeout(function () { speak(q.speak, false); }, 180);
     renderFootReady(false);
   }
 
@@ -889,183 +1476,265 @@
     var bankEl = $('tileBank'), lineEl = $('ansLine');
     function redrawLine() {
       if (!session.pickedTiles.length) { lineEl.innerHTML = '<span class="muted">Собирайте фразу из плиток ниже…</span>'; renderFootReady(false); return; }
-      lineEl.innerHTML = session.pickedTiles.map(function (ti, pos) { return '<button type="button" class="tile" data-pos="' + pos + '">' + esc(session._bank[ti]) + '</button>'; }).join('');
-      lineEl.querySelectorAll('.tile').forEach(function (b) {
-        b.addEventListener('click', function () {
+      lineEl.innerHTML = session.pickedTiles.map(function (t, pos) { return '<button type="button" class="tile" data-pos="' + pos + '">' + esc(t.word) + '</button>'; }).join('');
+      lineEl.querySelectorAll('.tile').forEach(function (btn) {
+        btn.addEventListener('click', function () {
           if (session.answered) return;
-          var ti = session.pickedTiles.splice(Number(b.getAttribute('data-pos')), 1)[0];
-          var orig = bankEl.querySelector('[data-ti="' + ti + '"]');
-          if (orig) orig.classList.remove('used');
+          var pos = Number(btn.getAttribute('data-pos'));
+          var rem = session.pickedTiles.splice(pos, 1)[0];
+          var orig = bankEl.querySelector('[data-ti="' + rem.ti + '"]');
+          if (orig) orig.classList.remove('is-used');
           redrawLine();
         });
       });
       renderFootReady(true);
     }
-    bankEl.querySelectorAll('.tile').forEach(function (b) {
-      b.addEventListener('click', function () {
-        if (session.answered || b.classList.contains('used')) return;
-        b.classList.add('used');
-        session.pickedTiles.push(Number(b.getAttribute('data-ti')));
+    bankEl.querySelectorAll('.tile').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        if (session.answered || btn.classList.contains('is-used')) return;
+        var ti = Number(btn.getAttribute('data-ti'));
+        btn.classList.add('is-used');
+        session.pickedTiles.push({ ti: ti, word: session._bank[ti] });
         redrawLine();
       });
     });
   }
 
   function bindPairs() {
-    var body = $('lessonBody'), ps = session.pairState;
+    var ps = session.pairState;
     function tryMatch() {
-      if (ps.selL == null || ps.selR == null) return;
-      var lb = body.querySelector('[data-pl="' + ps.selL + '"]');
-      var rb = body.querySelector('[data-pr="' + ps.selR + '"]');
+      if (ps.selL === null || ps.selR === null) return;
+      var bL = $('lessonBody').querySelector('[data-pl="' + ps.selL + '"]');
+      var bR = $('lessonBody').querySelector('[data-pr="' + ps.selR + '"]');
       if (ps.selL === ps.selR) {
         chime(true);
-        lb.classList.remove('is-sel'); rb.classList.remove('is-sel');
-        lb.classList.add('is-done'); rb.classList.add('is-done');
-        ps.matched++; ps.selL = null; ps.selR = null;
-        if (ps.matched >= ps.total) { session.answered = true; session.correctCount++; showFeedback(true, 'Все пары собраны верно!', ''); }
+        bL.classList.remove('is-sel'); bR.classList.remove('is-sel');
+        bL.classList.add('is-done'); bR.classList.add('is-done');
+        ps.matched++;
+        ps.selL = null; ps.selR = null;
+        if (ps.matched >= ps.total) {
+          session.answered = true;
+          showSingleRowFoot(true, 'Все пары найдены!', '');
+        }
       } else {
         chime(false);
-        lb.classList.add('is-err'); rb.classList.add('is-err');
-        setTimeout(function () { lb.classList.remove('is-err', 'is-sel'); rb.classList.remove('is-err', 'is-sel'); }, 380);
-        ps.selL = null; ps.selR = null;
+        bL.classList.add('is-bad'); bR.classList.add('is-bad');
+        setTimeout(function () {
+          bL.classList.remove('is-bad', 'is-sel'); bR.classList.remove('is-bad', 'is-sel');
+          ps.selL = null; ps.selR = null;
+        }, 360);
       }
     }
-    body.querySelectorAll('[data-pl]').forEach(function (b) { b.addEventListener('click', function () { body.querySelectorAll('[data-pl]').forEach(function (x) { x.classList.remove('is-sel'); }); b.classList.add('is-sel'); ps.selL = Number(b.getAttribute('data-pl')); tryMatch(); }); });
-    body.querySelectorAll('[data-pr]').forEach(function (b) { b.addEventListener('click', function () { body.querySelectorAll('[data-pr]').forEach(function (x) { x.classList.remove('is-sel'); }); b.classList.add('is-sel'); ps.selR = Number(b.getAttribute('data-pr')); tryMatch(); }); });
+    $('lessonBody').querySelectorAll('[data-pl]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        if (b.classList.contains('is-done')) return;
+        $('lessonBody').querySelectorAll('[data-pl]').forEach(function (x) { x.classList.remove('is-sel'); });
+        b.classList.add('is-sel'); ps.selL = Number(b.getAttribute('data-pl')); tryMatch();
+      });
+    });
+    $('lessonBody').querySelectorAll('[data-pr]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        if (b.classList.contains('is-done')) return;
+        $('lessonBody').querySelectorAll('[data-pr]').forEach(function (x) { x.classList.remove('is-sel'); });
+        b.classList.add('is-sel'); ps.selR = Number(b.getAttribute('data-pr')); tryMatch();
+      });
+    });
   }
 
   function renderFootReady(canCheck) {
     var foot = $('lessonFoot');
     foot.className = 'lesson-foot';
-    var q = currentQuestionObj();
-    if (q && q.type === 'pairs') { $('footInner').innerHTML = '<span class="muted">Соедините все 4 пары слов</span>'; return; }
-    $('footInner').innerHTML = '<button type="button" id="checkBtn" class="btn3d green full"' + (canCheck ? '' : ' disabled') + '>Проверить</button>';
-    $('checkBtn').onclick = checkAnswer;
+    $('footInner').innerHTML =
+      '<div class="fb-wrap"><span class="muted" style="font-size:.86rem">' + (session.kind === 'blitz' ? 'Нажмите правильный перевод!' : 'Выберите ответ и проверьте') + '</span></div>' +
+      (session.kind === 'blitz' ? '' : '<button type="button" id="checkBtn" class="btn3d green"' + (canCheck ? '' : ' disabled') + '>Проверить</button>');
+    if ($('checkBtn')) $('checkBtn').onclick = checkAnswer;
+  }
+
+  function showSingleRowFoot(ok, title, note) {
+    var foot = $('lessonFoot');
+    foot.className = 'lesson-foot ' + (ok ? 'is-ok' : 'is-bad');
+    $('footInner').innerHTML =
+      '<div class="fb-wrap"><div class="fb-title">' + esc(title) + '</div>' + (note ? '<div class="fb-note">' + esc(note) + '</div>' : '') + '</div>' +
+      '<button type="button" id="nextBtn" class="btn3d ' + (ok ? 'green' : 'coral') + '">Далее →</button>';
+    $('nextBtn').onclick = advanceSession;
+  }
+
+  function advanceSession() {
+    if (!session) return;
+    if (session.kind === 'placement') {
+      session.asked++;
+      nextPlacementQuestion();
+    } else if (session.kind === 'unit' && state.hearts <= 0) {
+      closeLesson();
+      openHeartsModal(true);
+    } else {
+      session.index++;
+      renderQuestion();
+    }
   }
 
   function checkAnswer() {
-    if (session.answered) return;
-    var q = currentQuestionObj();
-    var ok = false, rightAns = '';
-    if (q.type === 'choice' || (q.type === 'listen' && q.mode !== 'tiles')) { rightAns = q.answer; ok = session.selected === q.answer; }
-    else if (q.type === 'tiles' || (q.type === 'listen' && q.mode === 'tiles')) { rightAns = q.target; ok = normText(session.pickedTiles.map(function (ti) { return session._bank[ti]; }).join(' ')) === normText(q.target); }
-    else if (q.type === 'type') { var val = ($('typeInput') ? $('typeInput').value : ''); rightAns = q.answers[0]; ok = q.answers.some(function (a) { return normText(val) === normText(a); }); }
+    if (!session || session.answered) return;
+    var q = session.currentQ;
+    var ok = false, expected = '';
+
+    if (q.type === 'choice' || (q.type === 'listen' && q.mode !== 'tiles')) {
+      ok = session.selected === q.answer;
+      expected = q.answer;
+      $('lessonBody').querySelectorAll('.choice-card').forEach(function (c) {
+        var val = session._opts[Number(c.getAttribute('data-opt'))];
+        if (val === q.answer) c.classList.add('is-ok');
+        else if (val === session.selected && !ok) c.classList.add('is-bad');
+      });
+    } else if (q.type === 'tiles' || (q.type === 'listen' && q.mode === 'tiles')) {
+      var built = session.pickedTiles.map(function (t) { return t.word; }).join(' ');
+      ok = normText(built) === normText(q.answer);
+      expected = q.answer;
+    } else if (q.type === 'type') {
+      var typed = normText($('typeInput').value);
+      var accepts = (q.accept || [q.answer]).map(normText);
+      ok = accepts.indexOf(typed) !== -1;
+      expected = (q.accept && q.accept[0]) || q.answer;
+    }
 
     session.answered = true;
     chime(ok);
 
-    if (session.kind === 'placement') {
-      var lv = q.level;
-      session.scoreByBand[lv][1]++;
-      if (ok) { session.scoreByBand[lv][0]++; session.streakOk++; if (session.bandIdx < 3) session.bandIdx++; }
-      else { session.streakOk = 0; if (session.bandIdx > 0) session.bandIdx--; }
-      session.asked++;
-      showFeedback(ok, ok ? 'Отлично!' : 'Правильный ответ: ' + rightAns, q.explain || '');
+    if (session.kind === 'blitz') {
+      if (ok) session.correct++;
+      session.index++;
+      setTimeout(function () { if (session && session.kind === 'blitz') renderQuestion(); }, 220);
       return;
     }
 
-    if (ok) {
-      session.correctCount++;
-      showFeedback(true, 'Верно! Так держать', q.explain || '');
-    } else {
-      if (session.kind === 'unit') { state.hearts = Math.max(0, state.hearts - 1); saveState(); renderTopbar(); $('lessonMeta').textContent = '❤️ ' + state.hearts; }
-      session.mistakes.push(q);
-      if (!state.mistakes.some(function (m) { return m.prompt === q.prompt; })) {
-        state.mistakes.push({ prompt: q.prompt, answer: rightAns, raw: q });
-        if (state.mistakes.length > 20) state.mistakes.shift();
-        saveState();
+    if (session.kind === 'heart-perfect' || session.kind === 'heart-trial') {
+      if (!ok) {
+        failHeartChallenge('Верный ответ: «' + expected + '».');
+        return;
       }
-      showFeedback(false, 'Правильный ответ: ' + rightAns, q.explain || '');
+      showSingleRowFoot(true, '✅ Точно!', '');
+      return;
     }
-  }
 
-  function showFeedback(ok, title, note) {
-    var foot = $('lessonFoot');
-    foot.className = 'lesson-foot ' + (ok ? 'is-ok' : 'is-bad');
-    $('footInner').innerHTML =
-      '<div style="display:flex;align-items:center;gap:10px;flex:1;min-width:200px">' +
-        snakeImg(ok ? 'happy' : 'oops', 52, true) +
-        '<div><p class="fb-title">' + esc(title) + '</p>' + (note ? '<p class="fb-note">' + esc(note) + '</p>' : '') + '</div>' +
-      '</div>' +
-      '<button type="button" id="nextBtn" class="btn3d ' + (ok ? 'green' : 'coral') + '" style="min-width:130px">Далее →</button>';
-    $('nextBtn').onclick = function () {
-      if (session.kind === 'placement') { nextPlacementQuestion(); return; }
-      if (session.kind === 'unit' && state.hearts <= 0) { showZeroHeartsModal(); return; }
-      session.index++;
-      if (session.index >= session.queue.length && session.mistakes.length > 0 && !session.reviewPhase) {
-        session.reviewPhase = true;
-        session.queue = session.queue.concat(session.mistakes.splice(0));
+    if (session.kind === 'placement') {
+      if (ok) {
+        session.okByLv[q.level] = (session.okByLv[q.level] || 0) + 1;
+        session.curLvIdx = Math.min(LEVEL_ORDER.length - 1, session.curLvIdx + 1);
+      } else {
+        session.curLvIdx = Math.max(0, session.curLvIdx - 1);
       }
-      renderQuestion();
-    };
+    } else if (!ok) {
+      session.mistakes++;
+      if (session.kind === 'unit') {
+        loseHeart();
+        if (!state.mistakes.some(function (m) { return m.prompt === q.prompt; })) state.mistakes.push(q);
+      }
+    }
+    saveState();
+
+    showSingleRowFoot(
+      ok,
+      ok ? '✅ Верно!' : '❌ Не совсем так',
+      ok ? '' : 'Верный ответ: ' + expected
+    );
   }
 
   function finishLesson() {
-    chime(true); bumpStreak();
-    var earnedXp = session.kind === 'drill' ? 15 : 25;
-    state.xp += earnedXp;
-    if (session.kind === 'unit' && session.unit) {
-      state.completed[session.unit.id] = 'done';
-      addWordsToSrs(session.unit);
-      var sameLv = DATA.UNITS.filter(function (u) { return u.level === state.level; });
-      if (sameLv.every(function (u) { return !!state.completed[u.id]; })) {
-        var nextIdx = LEVEL_ORDER.indexOf(state.level) + 1;
-        if (nextIdx < LEVEL_ORDER.length) state.level = LEVEL_ORDER[nextIdx];
-      }
-    } else if (session.kind === 'drill') {
-      state.hearts = Math.min(5, state.hearts + 2);
+    clearQuestionTimer();
+    if (session.kind === 'energy-drill') {
+      addEnergy(4);
       state.mistakes = state.mistakes.slice(3);
+      state.xp += 15;
+      bumpStreak();
+      saveState();
+      renderTopbar();
+      chime(true);
+      openModal(
+        '<div style="text-align:center">' + snakeImg('happy', 96, true) +
+        '<h2 class="snake-scale-text" style="margin-top:8px">Повторение завершено! +4 ⚡</h2>' +
+        '<p class="muted">Слова закреплены, энергия пополнена (+15 XP).</p></div>' +
+        '<div class="modal-actions"><button type="button" id="mDrillDone" class="btn3d green full">Продолжить</button></div>'
+      );
+      $('mDrillDone').onclick = function () { closeModal(); closeLesson(); showView(currentView); };
+      return;
     }
-    saveState(); renderTopbar();
-    $('lessonProg').style.width = '100%';
+
+    var u = session.unit;
+    state.completed[u.id] = 'done';
+    addWordsToSrs(u);
+    var xpGain = session.mistakes === 0 ? 30 : 20;
+    state.xp += xpGain;
+    bumpStreak();
+    var allLvDone = DATA.UNITS.filter(function (x) { return x.level === state.level; }).every(function (x) { return !!state.completed[x.id]; });
+    var curIdx = LEVEL_ORDER.indexOf(state.level);
+    if (allLvDone && curIdx < LEVEL_ORDER.length - 1) state.level = LEVEL_ORDER[curIdx + 1];
+    saveState();
+    renderTopbar();
+    chime(true);
     openModal(
-      '<div style="text-align:center">' + snakeImg('happy', 112, true) +
-      '<h2 class="snake-scale-text" style="margin-top:8px">' + (session.kind === 'drill' ? 'Ошибки отработаны!' : 'Урок пройден!') + '</h2>' +
-      '<p class="muted">' + (session.kind === 'drill' ? 'Восстановлено ❤️ +2 жизни и начислено +' + earnedXp + ' XP.' : 'Отличный темп! Вы заработали <b>+' + earnedXp + ' XP</b>, а слова урока добавлены в «Словарь».') + '</p></div>' +
-      '<div class="modal-actions"><button type="button" id="mFinishOk" class="btn3d green full">Отлично!</button></div>'
+      '<div style="text-align:center">' + snakeImg('happy', 96, true) +
+      '<h2 class="snake-scale-text" style="margin-top:8px">Урок пройден!</h2>' +
+      '<p class="muted">Блок «' + esc(u.title) + '» · +' + xpGain + ' XP · Ошибок: ' + session.mistakes + '</p></div>' +
+      '<div class="modal-actions"><button type="button" id="mUnitDone" class="btn3d green full">К карте пути</button></div>'
     );
-    $('mFinishOk').onclick = function () { closeModal(); closeLesson(); };
+    $('mUnitDone').onclick = function () { closeModal(); closeLesson(); showView('path'); };
   }
 
   function finishPlacementTest() {
-    chime(true); bumpStreak();
-    var sb = session.scoreByBand;
     var assigned = 'A0';
-    if (sb.B1[1] > 0 && sb.B1[0] / sb.B1[1] >= 0.65) assigned = 'B1';
-    else if (sb.A2[1] > 0 && sb.A2[0] / sb.A2[1] >= 0.6) assigned = 'A2';
-    else if (sb.A1[1] > 0 && sb.A1[0] / sb.A1[1] >= 0.6) assigned = 'A1';
-
-    state.level = assigned; state.filterLevel = assigned; state.xp += 30;
+    if ((session.okByLv.B1 || 0) >= 2) assigned = 'B1';
+    else if ((session.okByLv.A2 || 0) >= 2) assigned = 'A2';
+    else if ((session.okByLv.A1 || 0) >= 1 && (session.okByLv.A0 || 0) >= 1) assigned = 'A1';
+    state.level = assigned;
     var assignedIdx = LEVEL_ORDER.indexOf(assigned);
     DATA.UNITS.forEach(function (u) {
-      if (LEVEL_ORDER.indexOf(u.level) < assignedIdx) { if (!state.completed[u.id]) state.completed[u.id] = 'tested'; addWordsToSrs(u); }
+      if (LEVEL_ORDER.indexOf(u.level) < assignedIdx) {
+        if (!state.completed[u.id]) state.completed[u.id] = 'tested';
+        addWordsToSrs(u);
+      }
     });
-    saveState(); renderTopbar();
-    $('lessonProg').style.width = '100%';
-
-    var lvObj = DATA.LEVELS.find(function (l) { return l.id === assigned; });
+    state.xp += 30;
+    bumpStreak();
+    saveState();
+    renderTopbar();
+    chime(true);
+    var lvObj = DATA.LEVELS.find(function (l) { return l.id === assigned; }) || DATA.LEVELS[0];
     openModal(
-      '<div style="text-align:center">' + snakeImg('happy', 112, true) +
+      '<div style="text-align:center">' + snakeImg('happy', 96, true) +
       '<div class="q-badge" style="margin:8px auto">Результат теста</div>' +
       '<h2 class="snake-scale-text" style="margin-top:6px">Ваш уровень: ' + esc(lvObj.name) + '</h2>' +
-      '<p class="muted">' + esc(lvObj.desc) + '. Все предыдущие блоки открыты для повторения, а упражнения настроены под уровень <b>' + assigned + '</b> (+30 XP)!</p></div>' +
+      '<p class="muted">' + esc(lvObj.desc) + '. Предыдущие блоки открыты (+30 XP).</p></div>' +
       '<div class="modal-actions"><button type="button" id="mTestDone" class="btn3d green full">Открыть мой путь (' + assigned + ')</button></div>'
     );
     $('mTestDone').onclick = function () { closeModal(); closeLesson(); showView('path'); };
   }
+
+  /* ==================== Тик-таймер (⚡, ❤️ и таймер обновления 10 клипов раз в час) ==================== */
+  setInterval(function () {
+    tickEconomy();
+    if (currentView === 'cinema' && window.getHourlyCinemaBatch) {
+      var b = window.getHourlyCinemaBatch(Date.now(), state.doneVideos);
+      if (b.hourBucket !== cinemaHourBucket) {
+        renderCinema();
+      } else if ($('cinemaTimer')) {
+        $('cinemaTimer').textContent = '🕒 Новые 10 клипов через ' + fmtMMSS(b.nextUpdateMs);
+      }
+    }
+  }, 1000);
 
   /* ==================== Инициализация ==================== */
   document.querySelectorAll('.nav-btn').forEach(function (b) {
     b.addEventListener('click', function () { showView(b.getAttribute('data-view')); });
   });
   $('topTestBtn').addEventListener('click', startPlacementTest);
-  if ($('topProfileBtn')) $('topProfileBtn').addEventListener('click', function () { showView('profile'); });
   $('topLevel').addEventListener('click', function () { state.filterLevel = state.level; saveState(); showView('path'); });
-  if ($('topThemeBtn')) $('topThemeBtn').addEventListener('click', function () { state.theme = state.theme === 'dark' ? 'light' : 'dark'; saveState(); applyTheme(); if (currentView === 'profile') renderProfile(); });
+  $('topEnergyBtn').addEventListener('click', function () { openEnergyModal(0); });
+  $('topHeartsBtn').addEventListener('click', function () { openHeartsModal(false); });
 
+  tickEconomy();
   applyTheme();
   renderTopbar();
   showView('path');
   if (!state.onboarded) showWelcomeModal();
-  window.__lq = { state: state, startPlacementTest: startPlacementTest, showView: showView };
+  window.__lq = { state: state, startPlacementTest: startPlacementTest, showView: showView, openEnergyModal: openEnergyModal, openHeartsModal: openHeartsModal, openAuthModal: openAuthModal };
 })();

@@ -1,0 +1,30 @@
+name: Check Cinema Pool YouTube oEmbed
+on:
+  schedule:
+    - cron: '0 4 * * *'
+  workflow_dispatch:
+
+jobs:
+  verify-clips:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify all YouTube IDs in cinema-pool.js via oEmbed
+        run: |
+          node -e '
+            const fs = require("fs");
+            const src = fs.readFileSync("cinema-pool.js", "utf8");
+            const ids = [...new Set([...src.matchAll(/ytId:\s*'\''([^'\'']+)'\''/g)].map(m => m[1]))];
+            (async () => {
+              const broken = [];
+              for (const id of ids) {
+                const res = await fetch(`https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=${id}&format=json`);
+                if (!res.ok) broken.push({ id, status: res.status });
+              }
+              console.log(`Checked ${ids.length} clips, broken: ${broken.length}`);
+              if (broken.length) {
+                console.error("Broken clips:", broken);
+                process.exit(1);
+              }
+            })();
+          '
