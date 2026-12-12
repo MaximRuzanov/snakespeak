@@ -36,10 +36,11 @@
     return String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
   }
   function fmtHHMM(ms) {
-    var min = Math.max(1, Math.ceil(ms / 60000));
-    var h = Math.floor(min / 60);
-    var m = min % 60;
-    return h > 0 ? (h + ' ч ' + m + ' мин') : (m + ' мин');
+    var sec = Math.max(0, Math.ceil(ms / 1000));
+    var h = Math.floor(sec / 3600);
+    var m = Math.floor((sec % 3600) / 60);
+    var s = sec % 60;
+    return String(h).padStart(2, '0') + ':' + String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
   }
 
   /* ==================== Белая змейка (4 арта WebP) ==================== */
@@ -344,20 +345,22 @@
   }
 
   /* ==================== Модалки ⚡ Энергии и ❤️ Жизней ==================== */
+  var activeLiveModal = null;
+
   function openEnergyModal(neededCost) {
     tickEconomy();
     var used = bonusEnergyUsed24h();
     var locked = used >= ENERGY_BONUS_CAP_24H;
     var unlockIn = locked ? bonusEnergyUnlockIn() : '';
-    var nextIn = state.energy < ENERGY_MAX ? fmtMMSS(ENERGY_REGEN_MS - ((Date.now() - state.energyTs) % ENERGY_REGEN_MS)) : 'Полный заряд';
+    var nextIn = state.energy < ENERGY_MAX ? fmtMMSS(Math.max(0, ENERGY_REGEN_MS - (Date.now() - state.energyTs))) : 'Полный заряд';
     var warn = neededCost ? '<p class="auth-err" style="margin:0 0 8px">Для этого задания нужно ' + neededCost + ' ⚡, а сейчас у вас ' + state.energy + ' ⚡.</p>' : '';
     var capWarn = locked
-      ? '<p class="auth-err" style="margin:0 0 10px">Суточный лимит доп. энергии исчерпан (' + ENERGY_BONUS_CAP_24H + ' / ' + ENERGY_BONUS_CAP_24H + ' ⚡ за 24 ч). Следующая подзарядка откроется через ' + unlockIn + ' — а пассивное восстановление (+1 ⚡ раз в 2 минуты) продолжает работать.</p>'
+      ? '<p class="auth-err" style="margin:0 0 10px">Суточный лимит доп. энергии исчерпан (' + ENERGY_BONUS_CAP_24H + ' / ' + ENERGY_BONUS_CAP_24H + ' ⚡ за 24 ч). Следующая подзарядка откроется через <b id="mEnergyUnlock">' + unlockIn + '</b> — а пассивное восстановление (+1 ⚡ раз в 2 минуты) продолжает работать.</p>'
       : '';
     openModal(
       '<div class="hero-snake">' + snakeImg('idle', 64, true) +
-        '<div><h2 class="snake-scale-text" style="margin:0">Энергия: ' + state.energy + ' / ' + ENERGY_MAX + ' ⚡</h2>' +
-        '<p class="muted" style="margin:3px 0 0;font-size:.85rem">+1 ⚡ раз в 2 минуты (' + (state.energy < ENERGY_MAX ? 'следующая через ' + nextIn : 'максимум') + ') · Доп. энергия за 24 ч: <b>' + used + ' / ' + ENERGY_BONUS_CAP_24H + ' ⚡</b></p></div></div>' +
+        '<div><h2 id="mEnergyTitle" class="snake-scale-text" style="margin:0">Энергия: ' + state.energy + ' / ' + ENERGY_MAX + ' ⚡</h2>' +
+        '<p id="mEnergySub" class="muted" style="margin:3px 0 0;font-size:.85rem">+1 ⚡ раз в 2 минуты (' + (state.energy < ENERGY_MAX ? 'следующая через ' + nextIn : 'максимум') + ') · Доп. энергия за 24 ч: <b>' + used + ' / ' + ENERGY_BONUS_CAP_24H + ' ⚡</b></p></div></div>' +
       warn + capWarn +
       '<div class="challenge-card' + (locked ? ' is-locked' : '') + '">' +
         '<div class="challenge-top"><span class="challenge-title">⚡ Блиц змейки</span><span class="cost-tag">+' + ENERGY_BLITZ_GAIN + ' ⚡</span></div>' +
@@ -371,6 +374,7 @@
       '</div>' +
       '<div class="modal-actions"><button type="button" id="mCloseEnergy" class="btn3d full">Закрыть</button></div>'
     );
+    activeLiveModal = { type: 'energy', neededCost: neededCost, locked: locked };
     $('mStartBlitz').onclick = function () { if (locked) return; closeModal(); startEnergyBlitz(); };
     $('mStartErrEnergy').onclick = function () { if (locked) return; closeModal(); startEnergyMistakeDrill(); };
     $('mCloseEnergy').onclick = closeModal;
@@ -380,7 +384,7 @@
     tickEconomy();
     var used = manualHeartsUsed24h();
     var locked = used >= HEART_CAP_24H;
-    var nextPassive = state.hearts < HEARTS_MAX ? fmtMMSS(HEART_REGEN_MS - ((Date.now() - state.heartsTs) % HEART_REGEN_MS)) : 'Полный запас';
+    var nextPassive = state.hearts < HEARTS_MAX ? fmtMMSS(Math.max(0, HEART_REGEN_MS - (Date.now() - state.heartsTs))) : 'Полный запас';
     var unlockIn = '';
     if (locked && state.heartRestoreLog.length) {
       var oldest = Math.min.apply(null, state.heartRestoreLog);
@@ -389,9 +393,9 @@
 
     openModal(
       '<div class="hero-snake">' + snakeImg(fromZero ? 'oops' : 'smart', 64, true) +
-        '<div><h2 class="snake-scale-text" style="margin:0">' + (fromZero ? 'Жизни закончились ❤️' : 'Жизни: ' + state.hearts + ' / ' + HEARTS_MAX + ' ❤️') + '</h2>' +
-        '<p class="muted" style="margin:3px 0 0;font-size:.85rem">+1 ❤️ каждый час (' + (state.hearts < HEARTS_MAX ? 'через ' + nextPassive : 'максимум') + ') · Восстановлено за 24 ч: <b>' + used + ' / ' + HEART_CAP_24H + ' ❤️</b></p></div></div>' +
-      (locked ? '<p class="auth-err" style="margin:0 0 10px">Дневной лимит ручного восстановления исчерпан (5 / 5 ❤️ за 24 ч). Следующая попытка откроется через ' + unlockIn + ' — а пассивная регенерация (+1 ❤️ в час) продолжает работать.</p>' : '') +
+        '<div><h2 id="mHeartsTitle" class="snake-scale-text" style="margin:0">' + (fromZero && state.hearts === 0 ? 'Жизни закончились ❤️' : 'Жизни: ' + state.hearts + ' / ' + HEARTS_MAX + ' ❤️') + '</h2>' +
+        '<p id="mHeartsSub" class="muted" style="margin:3px 0 0;font-size:.85rem">+1 ❤️ каждый час (' + (state.hearts < HEARTS_MAX ? 'через ' + nextPassive : 'максимум') + ') · Восстановлено за 24 ч: <b>' + used + ' / ' + HEART_CAP_24H + ' ❤️</b></p></div></div>' +
+      (locked ? '<p class="auth-err" style="margin:0 0 10px">Дневной лимит ручного восстановления исчерпан (5 / 5 ❤️ за 24 ч). Следующая попытка откроется через <b id="mHeartsUnlock">' + unlockIn + '</b> — а пассивная регенерация (+1 ❤️ в час) продолжает работать.</p>' : '') +
       '<div class="challenge-card' + (locked ? ' is-locked' : '') + '">' +
         '<div class="challenge-top"><span class="challenge-title">🎯 Идеальная серия (5 из 5)</span><span class="cost-tag">+1 ❤️</span></div>' +
         '<div class="challenge-desc">5 сложных заданий подряд без единой ошибки (сбор фразы, аудирование без текста и ввод слова), по 25 сек на вопрос.</div>' +
@@ -404,9 +408,35 @@
       '</div>' +
       '<div class="modal-actions"><button type="button" id="mCloseHearts" class="btn3d full">Закрыть</button></div>'
     );
+    activeLiveModal = { type: 'hearts', fromZero: !!fromZero, locked: locked, wasFull: state.hearts >= HEARTS_MAX };
     $('mHeartPerfect').onclick = function () { closeModal(); startHeartPerfectRun(); };
     $('mHeartTrial').onclick = function () { closeModal(); startHeartSnakeTrial(); };
     $('mCloseHearts').onclick = closeModal;
+  }
+
+  function updateLiveModalTimers() {
+    if (!activeLiveModal || $('modalBack').hidden) return;
+    if (activeLiveModal.type === 'energy') {
+      var used = bonusEnergyUsed24h();
+      var locked = used >= ENERGY_BONUS_CAP_24H;
+      if (locked !== activeLiveModal.locked) { openEnergyModal(activeLiveModal.neededCost); return; }
+      var nextIn = state.energy < ENERGY_MAX ? fmtMMSS(Math.max(0, ENERGY_REGEN_MS - (Date.now() - state.energyTs))) : 'Полный заряд';
+      if ($('mEnergyTitle')) $('mEnergyTitle').textContent = 'Энергия: ' + state.energy + ' / ' + ENERGY_MAX + ' ⚡';
+      if ($('mEnergySub')) $('mEnergySub').innerHTML = '+1 ⚡ раз в 2 минуты (' + (state.energy < ENERGY_MAX ? 'следующая через ' + nextIn : 'максимум') + ') · Доп. энергия за 24 ч: <b>' + used + ' / ' + ENERGY_BONUS_CAP_24H + ' ⚡</b>';
+      if (locked && $('mEnergyUnlock')) $('mEnergyUnlock').textContent = bonusEnergyUnlockIn();
+    } else if (activeLiveModal.type === 'hearts') {
+      var hUsed = manualHeartsUsed24h();
+      var hLocked = hUsed >= HEART_CAP_24H;
+      var isFull = state.hearts >= HEARTS_MAX;
+      if (hLocked !== activeLiveModal.locked || isFull !== activeLiveModal.wasFull) { openHeartsModal(activeLiveModal.fromZero); return; }
+      var nextP = state.hearts < HEARTS_MAX ? fmtMMSS(Math.max(0, HEART_REGEN_MS - (Date.now() - state.heartsTs))) : 'Полный запас';
+      if ($('mHeartsTitle')) $('mHeartsTitle').textContent = (activeLiveModal.fromZero && state.hearts === 0 ? 'Жизни закончились ❤️' : 'Жизни: ' + state.hearts + ' / ' + HEARTS_MAX + ' ❤️');
+      if ($('mHeartsSub')) $('mHeartsSub').innerHTML = '+1 ❤️ каждый час (' + (state.hearts < HEARTS_MAX ? 'через ' + nextP : 'максимум') + ') · Восстановлено за 24 ч: <b>' + hUsed + ' / ' + HEART_CAP_24H + ' ❤️</b>';
+      if (hLocked && $('mHeartsUnlock') && state.heartRestoreLog.length) {
+        var oldest = Math.min.apply(null, state.heartRestoreLog);
+        $('mHeartsUnlock').textContent = fmtHHMM(DAY_MS - (Date.now() - oldest));
+      }
+    }
   }
 
   /* ==================== 1. Вкладка «Путь» ==================== */
@@ -1253,8 +1283,8 @@
   }
 
   /* ==================== Модалки (приветствие, шпаргалка) ==================== */
-  function openModal(html) { $('modalBox').innerHTML = html; $('modalBack').hidden = false; }
-  function closeModal() { $('modalBack').hidden = true; }
+  function openModal(html) { activeLiveModal = null; $('modalBox').innerHTML = html; $('modalBack').hidden = false; }
+  function closeModal() { activeLiveModal = null; $('modalBack').hidden = true; }
 
   function openGuideModal(unitId) {
     var u = DATA.UNITS.find(function (x) { return x.id === unitId; });
@@ -1827,6 +1857,7 @@
   /* ==================== Тик-таймер (⚡, ❤️ и таймер обновления 10 клипов раз в час) ==================== */
   setInterval(function () {
     tickEconomy();
+    updateLiveModalTimers();
     if (currentView === 'cinema' && window.getHourlyCinemaBatch) {
       var b = window.getHourlyCinemaBatch(Date.now(), state.doneVideos);
       if (b.hourBucket !== cinemaHourBucket) {
