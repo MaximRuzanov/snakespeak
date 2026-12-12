@@ -362,3 +362,134 @@ button, input { font-family: inherit; }
 @media (max-width: 440px) {
   .node-mascot { right: -64px; transform: scale(0.78); }
 }
+
+/* ==================== SnakeSpeak v2: Змеиный шрифт, чешуя, 4 арта, Ситуации и Кино ==================== */
+body { font-family: 'Nunito', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+
+/* Змеиный закрученный шрифт + переливчатая изумрудно-жемчужная чешуя */
+.snake-scale-text, .section-title {
+  font-family: 'El Messiri', Georgia, serif;
+  font-weight: 700;
+  letter-spacing: 0.015em;
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='14' viewBox='0 0 18 14'%3E%3Cpath d='M0 7 Q4.5 0 9 7 Q13.5 0 18 7 Q13.5 14 9 7 Q4.5 14 0 7Z' fill='none' stroke='rgba(255,255,255,0.42)' stroke-width='1.2'/%3E%3C/svg%3E"),
+    linear-gradient(125deg, #10B981 0%, #22C55E 32%, #0EA5E9 66%, #059669 100%);
+  background-size: 14px 11px, 100% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+[data-theme="dark"] .snake-scale-text,
+[data-theme="dark"] .section-title {
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='14' viewBox='0 0 18 14'%3E%3Cpath d='M0 7 Q4.5 0 9 7 Q13.5 0 18 7 Q13.5 14 9 7 Q4.5 14 0 7Z' fill='none' stroke='rgba(255,255,255,0.38)' stroke-width='1.2'/%3E%3C/svg%3E"),
+    linear-gradient(125deg, #6EE7B7 0%, #E2F8F0 45%, #38BDF8 78%, #34D399 100%);
+}
+.unit-title { font-family: 'El Messiri', Georgia, serif; font-size: 1.24rem; letter-spacing: 0.01em; }
+.unit-banner {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='20' viewBox='0 0 28 20'%3E%3Cpath d='M0 10 Q7 0 14 10 T28 10' fill='none' stroke='rgba(255,255,255,0.14)' stroke-width='1.6'/%3E%3C/svg%3E");
+  background-size: 28px 20px;
+}
+
+/* Новые 4 арта белой змеи (WebP) */
+.brand-snake { width: 38px; height: 38px; border-radius: 12px; object-fit: cover; border: 2px solid var(--green); }
+.snake-img {
+  border-radius: 22px; object-fit: cover; display: block; flex-shrink: 0;
+  border: 2.5px solid var(--border);
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.14);
+  background: var(--surface);
+}
+.snake-img.round { border-radius: 50%; }
+.snake-img.mood-happy { border-color: var(--amber); animation: snake-jump 1.6s ease-in-out infinite; }
+.snake-img.mood-idle { border-color: var(--green); animation: snake-breathe 3.4s ease-in-out infinite; }
+.snake-img.mood-smart { border-color: var(--blue); }
+.snake-img.mood-oops { border-color: var(--coral); }
+
+/* QA fixes v1 -> v2 */
+#topLevel { min-height: 44px; min-width: 44px; justify-content: center; }
+.level-tabs { flex-wrap: wrap; overflow: visible; gap: 7px; }
+.lbl-full { display: none; }
+@media (min-width: 840px) {
+  .lbl-short { display: none; }
+  .lbl-full { display: inline; }
+}
+@media (max-width: 420px) {
+  .topbar-inner { gap: 4px; padding: 0 8px; }
+  .stat-pill { padding: 4px 7px; font-size: 0.8rem; }
+  .theme-ico-btn { width: 36px; height: 36px; font-size: 1rem; }
+  #topTestBtn { padding: 7px 9px; font-size: 0.8rem; }
+}
+
+/* Раздел «Ситуации» (2 колонки на 360px+) */
+.section-head { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
+.section-title { margin: 0; font-size: 1.48rem; line-height: 1.15; }
+.sit-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.sit-card {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 6px;
+  padding: 14px 12px; border-radius: 18px; background: var(--surface);
+  border: 2px solid var(--border); box-shadow: 0 4px 0 var(--border);
+  text-align: left; cursor: pointer; color: var(--ink);
+  transition: transform .08s, box-shadow .08s, border-color .12s;
+}
+.sit-card:hover { border-color: var(--blue); }
+.sit-card:active { transform: translateY(3px); box-shadow: 0 1px 0 var(--border); }
+.sit-card.is-done { border-color: var(--green); box-shadow: 0 4px 0 var(--green-d); }
+.sit-top { width: 100%; display: flex; justify-content: space-between; align-items: center; }
+.sit-ico { font-size: 1.65rem; line-height: 1; }
+.sit-lv {
+  font-size: 0.72rem; font-weight: 800; padding: 2px 8px; border-radius: 999px;
+  background: var(--bg-soft); color: var(--blue); border: 1px solid var(--border);
+}
+.sit-name { font-family: 'El Messiri', Georgia, serif; font-size: 1.06rem; font-weight: 700; line-height: 1.2; }
+.sit-desc { font-size: 0.78rem; color: var(--muted); line-height: 1.3; }
+.sit-bar { width: 100%; height: 6px; border-radius: 999px; background: var(--bg-soft); overflow: hidden; margin-top: 4px; }
+.sit-bar > i { display: block; height: 100%; background: var(--green); border-radius: 999px; }
+
+/* Живой голосовой чат-диалог (Vosk WASM) */
+.chat-log { display: flex; flex-direction: column; gap: 10px; margin-bottom: 12px; }
+.bubble {
+  max-width: 90%; padding: 12px 14px; border-radius: 18px;
+  border: 2px solid var(--border); line-height: 1.4;
+}
+.bubble-npc { align-self: flex-start; background: var(--surface); border-bottom-left-radius: 6px; }
+.bubble-user { align-self: flex-end; background: rgba(34, 197, 94, 0.13); border-color: var(--green); border-bottom-right-radius: 6px; }
+.bubble-err { align-self: stretch; max-width: 100%; background: rgba(239, 68, 68, 0.10); border-color: var(--coral); }
+.bubble-en { font-weight: 800; font-size: 1.02rem; }
+.bubble-ru { font-size: 0.85rem; color: var(--muted); margin-top: 4px; }
+.goal-card {
+  padding: 12px 14px; border-radius: 16px; background: var(--bg-soft);
+  border: 2px dashed var(--blue); font-size: 0.92rem;
+}
+.mic-panel { display: flex; flex-direction: column; align-items: center; gap: 10px; margin-top: 6px; }
+.mic-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  min-width: 220px; padding: 14px 20px; border-radius: 999px; font-weight: 900; font-size: 1rem;
+  background: var(--green); color: #fff; border: 2px solid var(--green-d);
+  box-shadow: 0 5px 0 var(--green-d); cursor: pointer;
+}
+.mic-btn.is-rec {
+  background: var(--coral); border-color: var(--coral-d); box-shadow: 0 5px 0 var(--coral-d);
+  animation: mic-pulse 1.1s ease-in-out infinite;
+}
+@keyframes mic-pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.04); } }
+.stt-status { font-size: 0.84rem; color: var(--muted); text-align: center; min-height: 1.2em; }
+.stt-heard {
+  width: 100%; padding: 10px 12px; border-radius: 14px; background: var(--surface);
+  border: 2px solid var(--border); font-weight: 700; min-height: 44px;
+}
+.alt-type-row { display: flex; gap: 8px; width: 100%; }
+.alt-type-row input { flex: 1; }
+
+/* Раздел «Кино и мемы» (YouTube-отрывки + аудио-дубль) */
+.video-card { padding: 14px; border-radius: 20px; background: var(--surface); border: 2px solid var(--border); box-shadow: 0 4px 0 var(--border); margin-bottom: 14px; }
+.video-meta { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
+.video-frame {
+  position: relative; width: 100%; aspect-ratio: 16 / 9; border-radius: 14px; overflow: hidden;
+  background: #0F172A; border: 2px solid var(--border); margin: 8px 0;
+}
+.video-frame iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+.video-controls { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 10px; }
+.sub-box {
+  padding: 10px 12px; border-radius: 12px; background: var(--bg-soft);
+  border: 1.5px solid var(--border); font-size: 0.9rem; margin-bottom: 10px;
+}

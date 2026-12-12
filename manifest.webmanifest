@@ -1,12 +1,13 @@
 {
-  "name": "SnakeSpeak — Игровой английский A0–B1",
+  "name": "SnakeSpeak — Английский с белой змейкой",
   "short_name": "SnakeSpeak",
-  "description": "Игровой тренажёр английского языка с нуля до B1 с адаптивным тестом уровня",
+  "description": "Игровой тренажёр английского A0–B1: путь уроков, голосовые диалоги, кино и мемы.",
   "start_url": "./index.html",
   "display": "standalone",
-  "background_color": "#131A22",
+  "background_color": "#F7F8FA",
   "theme_color": "#22C55E",
   "icons": [
-    { "src": "./icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+    { "src": "img/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "img/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
   ]
 }
