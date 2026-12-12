@@ -13,39 +13,38 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=El+Messiri:wght@600;700&family=Nunito:wght@600;700;800;900&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=3">
+  <link rel="stylesheet" href="styles.css?v=4">
 </head>
 <body>
-  <div class="app-shell">
-    <nav class="sidebar" aria-label="Разделы приложения">
+  <div class="shell">
+    <nav class="nav" aria-label="Разделы приложения">
       <div class="brand">
         <img src="img/snake-idle.webp" alt="SnakeSpeak" class="brand-snake">
         <span class="brand-name snake-scale-text">SnakeSpeak</span>
       </div>
-      <div class="nav-list">
-        <button type="button" class="nav-btn is-on" data-view="path">
-          <span class="nav-ico" aria-hidden="true">🗺️</span><span>Путь</span>
-        </button>
-        <button type="button" class="nav-btn" data-view="situations">
-          <span class="nav-ico" aria-hidden="true">💬</span><span>Ситуации</span>
-        </button>
-        <button type="button" class="nav-btn" data-view="cinema">
-          <span class="nav-ico" aria-hidden="true">🎬</span><span class="lbl-short">Кино</span><span class="lbl-full">Кино и мемы</span>
-        </button>
-        <button type="button" class="nav-btn" data-view="review">
-          <span class="nav-ico" aria-hidden="true">📚</span><span>Словарь</span>
-        </button>
-      </div>
+      <button type="button" class="nav-btn is-on" data-view="path">
+        <span class="nav-ico" aria-hidden="true">🗺️</span><span>Путь</span>
+      </button>
+      <button type="button" class="nav-btn" data-view="situations">
+        <span class="nav-ico" aria-hidden="true">💬</span><span>Ситуации</span>
+      </button>
+      <button type="button" class="nav-btn" data-view="cinema">
+        <span class="nav-ico" aria-hidden="true">🎬</span><span class="lbl-short">Кино</span><span class="lbl-full">Кино и мемы</span>
+      </button>
+      <button type="button" class="nav-btn" data-view="review">
+        <span class="nav-ico" aria-hidden="true">📚</span><span>Словарь</span>
+      </button>
     </nav>
 
-    <div class="main-col">
+    <div class="main">
       <header class="topbar">
-        <div class="topbar-inner">
+        <div class="stats-row">
           <button type="button" id="topLevel" class="stat-pill level" title="Текущий уровень">A0</button>
-          <span class="stat-pill streak" title="Серия дней">🔥 <b id="topStreak">0</b></span>
-          <span class="stat-pill xp" title="Очки опыта">⚡ <b id="topXp">0</b></span>
-          <span class="stat-pill hearts" title="Жизни">❤️ <b id="topHearts">5</b></span>
-          <span class="topbar-spacer"></span>
+          <span class="stat-pill streak" title="Серия дней">🔥<b id="topStreak">0</b></span>
+          <span class="stat-pill xp" title="Очки опыта">⚡<b id="topXp">0</b></span>
+          <span class="stat-pill hearts" title="Жизни">❤️<b id="topHearts">5</b></span>
+        </div>
+        <div class="topbar-right">
           <button type="button" id="topTestBtn" class="btn3d blue sm">🎓 Тест</button>
           <button type="button" id="topProfileBtn" class="theme-ico-btn" aria-label="Профиль" title="Профиль и настройки">👤</button>
           <button type="button" id="topThemeBtn" class="theme-ico-btn" aria-label="Переключить тему" title="Переключить тему">🌙</button>
@@ -63,27 +62,27 @@
   </div>
 
   <!-- Полноэкранный слой урока / теста / голосового диалога -->
-  <div id="lessonOverlay" class="lesson-overlay" hidden>
-    <div class="lesson-head">
+  <div id="lessonOverlay" class="overlay" hidden>
+    <div class="lesson-top">
       <button type="button" id="lessonClose" class="icon-close" aria-label="Закрыть">✕</button>
       <div class="prog-track"><div id="lessonProg" class="prog-fill"></div></div>
       <span id="lessonMeta" class="stat-pill hearts">❤️ 5</span>
     </div>
     <div id="lessonBody" class="lesson-body"></div>
     <div id="lessonFoot" class="lesson-foot">
-      <div id="footInner" class="lesson-foot-inner"></div>
+      <div id="footInner" class="foot-inner"></div>
     </div>
   </div>
 
   <!-- Модальное окно (приветствие, шпаргалка, фразы ситуации, 0 жизней, финиш) -->
   <div id="modalBack" class="modal-back" hidden>
-    <div id="modalBox" class="modal" role="dialog" aria-modal="true"></div>
+    <div id="modalBox" class="modal-box" role="dialog" aria-modal="true"></div>
   </div>
 
-  <script src="data.js?v=3"></script>
-  <script src="data-v2.js?v=3"></script>
-  <script src="audio-map.js?v=3"></script>
-  <script src="vosk-stt.js?v=3"></script>
-  <script src="app.js?v=3"></script>
+  <script src="data.js?v=4"></script>
+  <script src="data-v2.js?v=4"></script>
+  <script src="audio-map.js?v=4"></script>
+  <script src="vosk-stt.js?v=4"></script>
+  <script src="app.js?v=4"></script>
 </body>
 </html>

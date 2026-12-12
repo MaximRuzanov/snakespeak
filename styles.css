@@ -493,3 +493,20 @@ body { font-family: 'Nunito', -apple-system, BlinkMacSystemFont, "Segoe UI", Rob
   padding: 10px 12px; border-radius: 12px; background: var(--bg-soft);
   border: 1.5px solid var(--border); font-size: 0.9rem; margin-bottom: 10px;
 }
+
+/* ==================== Fix v2.1: --surface token + single-row 360px topbar ==================== */
+:root { --surface: var(--card); --green-d: var(--green-lip); --coral-d: var(--coral-lip); }
+[data-theme="dark"] { --surface: var(--card); }
+
+.topbar { flex-wrap: nowrap; }
+.stats-row { flex-wrap: nowrap; min-width: 0; }
+.topbar-right { flex-wrap: nowrap; flex-shrink: 0; }
+@media (max-width: 440px) {
+  .topbar { padding: 6px 8px; gap: 4px; }
+  .stats-row { gap: 4px; }
+  .stat-pill { padding: 4px 6px; gap: 2px; font-size: 0.76rem; min-height: 36px; }
+  #topLevel { min-height: 44px; min-width: 38px; padding: 4px 8px; font-size: 0.82rem; }
+  .topbar-right { gap: 4px; }
+  #topTestBtn { min-height: 38px; padding: 5px 8px; font-size: 0.76rem; gap: 3px; }
+  .theme-ico-btn { min-width: 34px; width: 34px; height: 38px; font-size: 0.92rem; }
+}
