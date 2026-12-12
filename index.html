@@ -13,7 +13,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=El+Messiri:wght@600;700&family=Nunito:wght@600;700;800;900&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=4">
+  <link rel="stylesheet" href="styles.css?v=5">
 </head>
 <body>
   <div class="shell">
@@ -34,20 +34,22 @@
       <button type="button" class="nav-btn" data-view="review">
         <span class="nav-ico" aria-hidden="true">📚</span><span>Словарь</span>
       </button>
+      <div class="nav-sep" aria-hidden="true"></div>
+      <button type="button" class="nav-btn nav-btn-profile" data-view="profile">
+        <span class="nav-ico" aria-hidden="true">👤</span><span>Профиль</span>
+      </button>
     </nav>
 
     <div class="main">
       <header class="topbar">
-        <div class="stats-row">
+        <div class="topbar-left">
           <button type="button" id="topLevel" class="stat-pill level" title="Текущий уровень">A0</button>
-          <span class="stat-pill streak" title="Серия дней">🔥<b id="topStreak">0</b></span>
-          <span class="stat-pill xp" title="Очки опыта">⚡<b id="topXp">0</b></span>
-          <span class="stat-pill hearts" title="Жизни">❤️<b id="topHearts">5</b></span>
-        </div>
-        <div class="topbar-right">
           <button type="button" id="topTestBtn" class="btn3d blue sm">🎓 Тест</button>
-          <button type="button" id="topProfileBtn" class="theme-ico-btn" aria-label="Профиль" title="Профиль и настройки">👤</button>
-          <button type="button" id="topThemeBtn" class="theme-ico-btn" aria-label="Переключить тему" title="Переключить тему">🌙</button>
+        </div>
+        <div class="stats-row">
+          <span class="stat-pill streak" title="Серия дней">🔥 <b id="topStreak">0</b></span>
+          <span class="stat-pill xp" title="Очки опыта">⚡ <b id="topXp">0</b></span>
+          <span class="stat-pill hearts" title="Жизни">❤️ <b id="topHearts">5</b></span>
         </div>
       </header>
 
@@ -79,10 +81,10 @@
     <div id="modalBox" class="modal-box" role="dialog" aria-modal="true"></div>
   </div>
 
-  <script src="data.js?v=4"></script>
-  <script src="data-v2.js?v=4"></script>
-  <script src="audio-map.js?v=4"></script>
-  <script src="vosk-stt.js?v=4"></script>
-  <script src="app.js?v=4"></script>
+  <script src="data.js?v=5"></script>
+  <script src="data-v2.js?v=5"></script>
+  <script src="audio-map.js?v=5"></script>
+  <script src="vosk-stt.js?v=5"></script>
+  <script src="app.js?v=5"></script>
 </body>
 </html>

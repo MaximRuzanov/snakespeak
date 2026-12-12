@@ -160,7 +160,7 @@
   /* ==================== Тема, шапка и навигация ==================== */
   function applyTheme() {
     document.documentElement.setAttribute('data-theme', state.theme === 'dark' ? 'dark' : 'light');
-    $('topThemeBtn').textContent = state.theme === 'dark' ? '☀️' : '🌙';
+    if ($('topThemeBtn')) $('topThemeBtn').textContent = state.theme === 'dark' ? '☀️' : '🌙';
   }
   function renderTopbar() {
     $('topLevel').textContent = state.level;
@@ -218,7 +218,7 @@
       var st = unitStatus(unit, globalIdx);
       var off = offsets[globalIdx % 3];
       var nodeCls = st === 'done' || st === 'tested' ? 'done' : st === 'current' ? 'current' : st === 'unlocked' ? 'unlocked' : 'locked';
-      var badge = st === 'current' ? '<span class="node-tag">Начать</span>' : '';
+      var badge = st === 'current' ? '<button type="button" class="node-tag" data-unit="' + unit.id + '">Начать</button>' : '';
       var mascot = st === 'current' ? '<div class="node-mascot">' + snakeImg('idle', 68, true) + '</div>' : '';
       var sub = st === 'done' ? 'Пройдено ✓' : st === 'tested' ? 'Открыто тестом ✓' : st === 'locked' ? 'Пройдите предыдущий блок или Тест уровня' : unit.subtitle;
       html += '<section class="unit-section">' +
@@ -633,10 +633,16 @@
         '</div>' +
       '</div>' +
       '<div class="card">' +
-        '<h3>Настройки и уровень</h3>' +
+        '<h3>Прогресс и уровень</h3>' +
         '<div class="modal-actions">' +
           '<button type="button" id="profTestBtn" class="btn3d blue full">🎓 Пройти тест на определение уровня</button>' +
+        '</div>' +
+      '</div>' +
+      '<div class="card">' +
+        '<h3>Настройки</h3>' +
+        '<div class="modal-actions">' +
           '<button type="button" id="profThemeBtn" class="btn3d full">Тема: ' + (state.theme === 'dark' ? 'Тёмная 🌙' : 'Светлая ☀️') + ' (переключить)</button>' +
+          '<button type="button" id="profSpeedBtn" class="btn3d full">Скорость озвучки: ' + (state.slowDefault ? 'Медленная 0.72× 🐢' : 'Обычная 1.0× 🔊') + '</button>' +
           '<button type="button" id="profSoundBtn" class="btn3d full">Звуковые эффекты: ' + (state.soundOn ? 'Вкл. 🔔' : 'Выкл. 🔕') + '</button>' +
           '<button type="button" id="profResetBtn" class="btn3d coral full">Сбросить весь прогресс</button>' +
         '</div>' +
@@ -644,6 +650,7 @@
 
     $('profTestBtn').onclick = startPlacementTest;
     $('profThemeBtn').onclick = function () { state.theme = state.theme === 'dark' ? 'light' : 'dark'; saveState(); applyTheme(); renderProfile(); };
+    $('profSpeedBtn').onclick = function () { state.slowDefault = !state.slowDefault; saveState(); renderProfile(); };
     $('profSoundBtn').onclick = function () { state.soundOn = !state.soundOn; saveState(); renderProfile(); };
     $('profResetBtn').onclick = function () {
       openModal(
@@ -1052,9 +1059,9 @@
     b.addEventListener('click', function () { showView(b.getAttribute('data-view')); });
   });
   $('topTestBtn').addEventListener('click', startPlacementTest);
-  $('topProfileBtn').addEventListener('click', function () { showView('profile'); });
+  if ($('topProfileBtn')) $('topProfileBtn').addEventListener('click', function () { showView('profile'); });
   $('topLevel').addEventListener('click', function () { state.filterLevel = state.level; saveState(); showView('path'); });
-  $('topThemeBtn').addEventListener('click', function () { state.theme = state.theme === 'dark' ? 'light' : 'dark'; saveState(); applyTheme(); if (currentView === 'profile') renderProfile(); });
+  if ($('topThemeBtn')) $('topThemeBtn').addEventListener('click', function () { state.theme = state.theme === 'dark' ? 'light' : 'dark'; saveState(); applyTheme(); if (currentView === 'profile') renderProfile(); });
 
   applyTheme();
   renderTopbar();
