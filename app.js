@@ -1033,14 +1033,60 @@
   }
 
   /* ==================== 5. Экран «Профиль» + Вход «Ник + пароль» без ПДн ==================== */
+  function showRecoveryKeyModal(displayName, recoveryKey) {
+    openModal(
+      '<div class="hero-snake">' + snakeImg('happy', 58, true) +
+        '<div><h2 class="snake-scale-text" style="margin:0">Сохраните ключ восстановления</h2>' +
+        '<p class="muted" style="margin:2px 0 0;font-size:.84rem">Профиль <b>' + esc(displayName) + '</b> создан без почты и телефона.</p></div></div>' +
+      '<p class="muted" style="margin:0 0 8px;font-size:.85rem">Этот ключ показывается <b>только один раз</b>. Если забудете пароль, восстановить доступ и весь прогресс можно только с ним:</p>' +
+      '<div id="recKeyValue" class="rec-key-box">' + esc(recoveryKey) + '</div>' +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap;margin:10px 0">' +
+        '<button type="button" id="recCopyBtn" class="btn3d blue sm" style="flex:1">📋 Скопировать ключ</button>' +
+        '<button type="button" id="recDownloadBtn" class="btn3d sm" style="flex:1">💾 Скачать .txt</button>' +
+      '</div>' +
+      '<label class="rec-chk-row"><input type="checkbox" id="recConfirmChk"> <span>Я сохранил(а) ключ восстановления в надёжном месте</span></label>' +
+      '<div class="modal-actions" style="margin-top:10px">' +
+        '<button type="button" id="recDoneBtn" class="btn3d green full" disabled>Готово, перейти в профиль</button>' +
+      '</div>'
+    );
+    $('recCopyBtn').onclick = async function () {
+      try { await navigator.clipboard.writeText(recoveryKey); } catch (e) {}
+      $('recCopyBtn').textContent = '✓ Ключ скопирован';
+    };
+    $('recDownloadBtn').onclick = function () {
+      var txt = 'SnakeSpeak — Ключ восстановления профиля (без ПДн)\n' +
+        'Ник: ' + displayName + '\n' +
+        'Ключ восстановления: ' + recoveryKey + '\n\n' +
+        'Храните файл в надёжном месте. Без него сбросить забытый пароль невозможно.\n';
+      var blob = new Blob([txt], { type: 'text/plain;charset=utf-8' });
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'snakespeak-recovery-' + displayName.replace(/[^a-zA-Z0-9_]/g, '') + '.txt';
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 300);
+      $('recDownloadBtn').textContent = '✓ Файл сохранён';
+    };
+    $('recConfirmChk').onchange = function () {
+      $('recDoneBtn').disabled = !$('recConfirmChk').checked;
+    };
+    $('recDoneBtn').onclick = function () {
+      closeModal();
+      showView('profile');
+    };
+  }
+
   function openAuthModal(defaultTab) {
-    var tab = defaultTab || 'login'; // 'login' | 'register' | 'transfer'
+    var hasLocal = AUTH && AUTH.hasLocalProfile ? AUTH.hasLocalProfile() : false;
+    var tab = defaultTab || 'login'; // 'login' | 'register' | 'recovery' | 'transfer'
     var sess = AUTH ? AUTH.getSession() : null;
 
     function renderAuthBox() {
+      hasLocal = AUTH && AUTH.hasLocalProfile ? AUTH.hasLocalProfile() : false;
       var tabsHtml = '<div class="level-tabs" style="margin-bottom:12px">' +
         '<button type="button" class="level-chip' + (tab === 'login' ? ' is-on' : '') + '" data-atab="login">Войти</button>' +
-        '<button type="button" class="level-chip' + (tab === 'register' ? ' is-on' : '') + '" data-atab="register">Создать профиль</button>' +
+        (!hasLocal ? '<button type="button" class="level-chip' + (tab === 'register' ? ' is-on' : '') + '" data-atab="register">Создать профиль</button>' : '') +
+        '<button type="button" class="level-chip' + (tab === 'recovery' ? ' is-on' : '') + '" data-atab="recovery">Сброс пароля</button>' +
         '<button type="button" class="level-chip' + (tab === 'transfer' ? ' is-on' : '') + '" data-atab="transfer">Код переноса</button>' +
       '</div>';
 
@@ -1060,6 +1106,32 @@
             '<div id="authErrBox" class="auth-err"></div>' +
             '<button type="button" id="trImpBtn" class="btn3d green full" style="margin-top:8px">Восстановить прогресс из кода</button>' +
           '</div>';
+      } else if (tab === 'recovery') {
+        bodyHtml =
+          '<p class="muted" style="margin:0 0 10px;font-size:.85rem">Введите ник и одноразовый ключ восстановления <code>SNAKE-XXXX-...</code>, чтобы задать новый пароль. Весь прогресс сохранится.</p>' +
+          '<div class="auth-field">' +
+            '<label class="auth-label" for="recNick">Ник профиля</label>' +
+            '<input type="text" id="recNick" class="auth-input" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="snake_hero">' +
+          '</div>' +
+          '<div class="auth-field">' +
+            '<label class="auth-label" for="recKeyInp">Ключ восстановления</label>' +
+            '<input type="text" id="recKeyInp" class="auth-input" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="SNAKE-XXXX-XXXX-XXXX-XXXX">' +
+          '</div>' +
+          '<div class="auth-field">' +
+            '<label class="auth-label" for="recNewPass">Новый пароль</label>' +
+            '<div class="pw-wrap">' +
+              '<input type="password" id="recNewPass" class="auth-input" autocomplete="new-password" placeholder="Не короче 6 символов">' +
+              '<button type="button" class="pw-eye" data-eye="recNewPass" aria-label="Показать пароль">👁</button>' +
+            '</div>' +
+          '</div>' +
+          '<div id="authErrBox" class="auth-err"></div>' +
+          '<div class="modal-actions" style="margin-top:10px">' +
+            '<button type="button" id="recResetBtn" class="btn3d green full">Сбросить пароль и войти</button>' +
+          '</div>';
+      } else if (tab === 'register' && hasLocal) {
+        bodyHtml =
+          '<p class="auth-err" style="margin:0 0 10px">На этом устройстве уже сохранён 1 локальный профиль. Войдите в него или сначала удалите его с устройства в разделе «Профиль».</p>' +
+          '<div class="modal-actions"><button type="button" id="goLoginTabBtn" class="btn3d green full">Перейти ко входу</button></div>';
       } else {
         bodyHtml =
           '<div class="auth-field">' +
@@ -1075,10 +1147,12 @@
             '</div>' +
           '</div>' +
           '<div id="authErrBox" class="auth-err"></div>' +
+          '<div id="nickSugBox" class="nick-sug-row" hidden></div>' +
           '<div class="modal-actions" style="margin-top:10px">' +
-            '<button type="button" id="authSubmitBtn" class="btn3d green full">' + (tab === 'register' ? 'Создать профиль и сохранить прогресс' : 'Войти в профиль') + '</button>' +
+            '<button type="button" id="authSubmitBtn" class="btn3d green full">' + (tab === 'register' ? 'Создать профиль и получить ключ' : 'Войти в профиль') + '</button>' +
           '</div>' +
-          '<div class="auth-note">🔒 Личные данные не собираются. Запомните пароль — без почты восстановить его не получится.</div>';
+          (tab === 'login' ? '<button type="button" id="forgotPassLink" class="auth-link-btn">Забыли пароль? Восстановить по ключу →</button>' : '') +
+          '<div class="auth-note">🔒 Личные данные не собираются. ' + (tab === 'register' ? 'После создания вы получите одноразовый Ключ восстановления на случай, если забудете пароль.' : 'Доступ к профилю защищён паролем и Ключом восстановления без почты.') + '</div>';
       }
 
       openModal(
@@ -1098,6 +1172,8 @@
         };
       });
       $('mCloseAuth').onclick = closeModal;
+      if ($('goLoginTabBtn')) $('goLoginTabBtn').onclick = function () { tab = 'login'; renderAuthBox(); };
+      if ($('forgotPassLink')) $('forgotPassLink').onclick = function () { tab = 'recovery'; renderAuthBox(); };
 
       if (tab === 'transfer') {
         if ($('trExpBtn')) $('trExpBtn').onclick = async function () {
@@ -1116,10 +1192,23 @@
             saveState(); applyTheme(); renderTopbar(); closeModal(); showView('profile');
           } catch (err) { $('authErrBox').textContent = err.message; }
         };
-      } else {
+      } else if (tab === 'recovery') {
+        $('recResetBtn').onclick = async function () {
+          $('authErrBox').textContent = '';
+          try {
+            var res = await AUTH.resetPasswordWithRecovery($('recNick').value, $('recKeyInp').value, $('recNewPass').value);
+            state = Object.assign(defaultState(), res.state || state);
+            saveState(); applyTheme(); renderTopbar(); closeModal(); showView('profile');
+          } catch (err) {
+            $('authErrBox').textContent = err.message || 'Неверный ник или ключ восстановления';
+          }
+        };
+      } else if ($('authNick')) {
         var nickInp = $('authNick');
         var nickHint = $('nickHint');
+        var sugBox = $('nickSugBox');
         nickInp.addEventListener('input', function () {
+          if (sugBox) { sugBox.hidden = true; sugBox.innerHTML = ''; }
           var v = AUTH.validateNick(nickInp.value);
           if (!nickInp.value.trim()) {
             nickInp.classList.remove('is-err');
@@ -1137,12 +1226,31 @@
         });
         $('authSubmitBtn').onclick = async function () {
           $('authErrBox').textContent = '';
+          if (sugBox) { sugBox.hidden = true; sugBox.innerHTML = ''; }
           try {
             var res = await AUTH.registerOrLogin(nickInp.value, $('authPass').value, tab, state);
             state = Object.assign(defaultState(), res.state);
-            saveState(); applyTheme(); renderTopbar(); closeModal(); showView('profile');
+            saveState(); applyTheme(); renderTopbar();
+            if (res.source === 'created' && res.recoveryKey) {
+              showRecoveryKeyModal(res.displayName || nickInp.value.trim(), res.recoveryKey);
+            } else {
+              closeModal(); showView('profile');
+            }
           } catch (err) {
             $('authErrBox').textContent = err.message || 'Неверный ник или пароль';
+            if (err && err.code === 'NICK_UNAVAILABLE' && Array.isArray(err.suggestions) && err.suggestions.length && sugBox) {
+              sugBox.innerHTML = '<span class="nick-sug-lbl">Свободные варианты:</span>' + err.suggestions.map(function (n) {
+                return '<button type="button" class="nick-sug-btn" data-nsug="' + esc(n) + '">' + esc(n) + '</button>';
+              }).join('');
+              sugBox.hidden = false;
+              sugBox.querySelectorAll('[data-nsug]').forEach(function (btn) {
+                btn.onclick = function () {
+                  nickInp.value = btn.getAttribute('data-nsug');
+                  nickInp.dispatchEvent(new Event('input'));
+                  $('authErrBox').textContent = '';
+                };
+              });
+            }
           }
         };
       }
@@ -1165,20 +1273,21 @@
             '<p class="muted" style="margin:2px 0 0;font-size:.84rem">Прогресс защищён шифрованием без ПДн · готов к переносу между устройствами</p></div></div>' +
           '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
             '<button type="button" id="profTransferBtn" class="btn3d blue sm">🔑 Код переноса</button>' +
-            '<button type="button" id="profSwitchBtn" class="btn3d sm">Сменить профиль</button>' +
             '<button type="button" id="profLogoutBtn" class="btn3d coral sm">Выйти в гостя</button>' +
           '</div>' +
         '</div>'
       : '<div class="card">' +
           '<div class="hero-snake">' + snakeImg('smart', 58, true) +
             '<div><h3 style="margin:0">Гостевой режим (только это устройство)</h3>' +
-            '<p class="muted" style="margin:2px 0 0;font-size:.84rem">Создайте выдуманный ник + пароль без почты и ФИО, чтобы разделять профили и переносить прогресс.</p></div></div>' +
+            '<p class="muted" style="margin:2px 0 0;font-size:.84rem">' +
+              (profiles.length ? 'На этом устройстве уже сохранён 1 локальный профиль. Войдите в него или удалите (×), чтобы создать новый.' : 'Создайте 1 уникальный профиль (ник + пароль без почты и ФИО) с Ключом восстановления.') +
+            '</p></div></div>' +
           '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
             '<button type="button" id="profLoginBtn" class="btn3d green sm">Войти</button>' +
-            '<button type="button" id="profRegBtn" class="btn3d blue sm">Создать профиль</button>' +
+            (!profiles.length ? '<button type="button" id="profRegBtn" class="btn3d blue sm">Создать профиль</button>' : '') +
             '<button type="button" id="profTransferBtn" class="btn3d sm">🔑 Вставить код</button>' +
           '</div>' +
-          (profiles.length ? '<div class="profile-chip-label">Профили в этом браузере (видны только на этом устройстве):</div><div class="profile-chip-row">' + profiles.map(function (p) {
+          (profiles.length ? '<div class="profile-chip-label">Профиль в этом браузере (виден только на этом устройстве):</div><div class="profile-chip-row">' + profiles.map(function (p) {
             return '<span class="profile-chip-wrap">' +
               '<button type="button" class="profile-chip" data-pchip="' + esc(p.displayName) + '" title="Войти по паролю">👤 ' + esc(p.displayName) + '</button>' +
               '<button type="button" class="profile-chip-del" data-pdel="' + esc(p.id) + '" data-pname="' + esc(p.displayName) + '" title="Забыть на этом устройстве" aria-label="Забыть профиль ' + esc(p.displayName) + ' на этом устройстве">×</button>' +

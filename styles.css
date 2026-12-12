@@ -929,3 +929,64 @@ button.node-tag:active { transform: translateY(1px); }
   font-size: 0.74rem;
   font-weight: 900;
 }
+
+/* Recovery Key & anti-enumeration nick suggestions (?v=11) */
+.rec-key-box {
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 2px dashed var(--green);
+  background: var(--bg-soft);
+  color: var(--ink);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.98rem;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  text-align: center;
+  word-break: break-all;
+  user-select: all;
+}
+.rec-chk-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--ink);
+  cursor: pointer;
+}
+.rec-chk-row input { margin-top: 3px; accent-color: var(--green); width: 16px; height: 16px; }
+.nick-sug-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+.nick-sug-lbl { font-size: 0.78rem; font-weight: 700; color: var(--muted); }
+.nick-sug-btn {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1.5px solid var(--blue);
+  background: rgba(28, 176, 246, 0.12);
+  color: var(--ink);
+  font-size: 0.78rem;
+  font-weight: 800;
+  cursor: pointer;
+  font-family: inherit;
+}
+.auth-link-btn {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+  padding: 6px;
+  border: none;
+  background: transparent;
+  color: var(--blue);
+  font-size: 0.84rem;
+  font-weight: 800;
+  cursor: pointer;
+  font-family: inherit;
+  text-align: center;
+}
+.auth-link-btn:hover { text-decoration: underline; }
