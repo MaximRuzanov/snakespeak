@@ -1031,3 +1031,77 @@ button.node-tag:active { transform: translateY(1px); }
   text-align: center;
 }
 .auth-link-btn:hover { text-decoration: underline; }
+
+/* ==================== v14: Long Path (240 уроков), Модули, Повторение дня (SM-2) ==================== */
+.lv-cnt { font-size: .72rem; opacity: .78; margin-left: 3px; font-weight: 700; }
+.level-progress-card {
+  background: var(--card); border: 2px solid var(--border); border-radius: 16px;
+  padding: 10px 14px; margin-bottom: 12px;
+}
+.lp-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: .86rem; margin-bottom: 7px; flex-wrap: wrap; }
+.lp-mod { font-size: .78rem; font-weight: 700; color: var(--muted); }
+.lp-bar { height: 9px; background: var(--bg-soft); border-radius: 999px; overflow: hidden; }
+.lp-fill { height: 100%; background: linear-gradient(90deg, var(--green), #2ed573); border-radius: 999px; transition: width .3s ease; }
+
+.daily-rev-card {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  background: var(--card); border: 2px solid var(--amber); border-radius: 18px;
+  padding: 12px 14px; margin-bottom: 14px; flex-wrap: wrap;
+}
+.daily-rev-head { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1 1 220px; }
+.daily-rev-text { min-width: 0; }
+.daily-rev-title { font-weight: 800; font-size: .92rem; line-height: 1.25; }
+.daily-rev-sub { font-size: .78rem; color: var(--muted); margin-top: 2px; }
+.daily-rev-btn { min-height: 44px; white-space: nowrap; }
+@media (max-width: 480px) {
+  .daily-rev-btn { width: 100%; }
+}
+.daily-rev-done {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  background: rgba(88, 204, 2, .12); border: 1.5px solid rgba(88, 204, 2, .45);
+  color: var(--text); border-radius: 14px; padding: 9px 13px; margin-bottom: 14px;
+  font-size: .83rem; font-weight: 700; flex-wrap: wrap;
+}
+.daily-rev-extra {
+  background: transparent; border: 1px solid var(--border); color: var(--muted);
+  border-radius: 10px; padding: 4px 10px; font-size: .76rem; font-weight: 700; cursor: pointer;
+}
+
+.mod-collapsed {
+  width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  background: rgba(88, 204, 2, .11); border: 2px solid rgba(88, 204, 2, .4);
+  color: var(--text); border-radius: 16px; padding: 11px 14px; margin-bottom: 10px;
+  font-weight: 800; font-size: .9rem; cursor: pointer; text-align: left;
+}
+.mod-collapsed:hover { filter: brightness(1.03); }
+.mod-col-right { font-size: .82rem; color: var(--green); white-space: nowrap; }
+
+.jump-current-btn {
+  position: fixed; right: 16px; bottom: 82px; z-index: 40;
+  background: var(--blue); color: #fff; border: none; border-radius: 999px;
+  padding: 10px 15px; font-weight: 800; font-size: .82rem; cursor: pointer;
+  box-shadow: 0 6px 18px rgba(0,0,0,.22);
+}
+
+.q-badge-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 6px; }
+.q-badge-row .q-badge { margin-bottom: 0; }
+.q-srs-tag {
+  display: inline-block; padding: 3px 9px; border-radius: 999px;
+  font-size: .74rem; font-weight: 800; background: rgba(28, 176, 246, .16); color: var(--blue);
+}
+.q-srs-tag.is-err { background: rgba(255, 75, 75, .16); color: var(--coral); }
+.q-srs-tag.is-hard { background: rgba(255, 150, 0, .18); color: var(--amber); }
+
+.srs-meta { display: flex; align-items: center; gap: 8px; margin-top: 4px; flex-wrap: wrap; }
+.mem-bar { display: inline-flex; gap: 3px; align-items: center; }
+.mem-seg { width: 14px; height: 5px; border-radius: 3px; background: var(--border); display: inline-block; }
+.mem-seg.on.lvl-1 { background: var(--coral); }
+.mem-seg.on.lvl-2 { background: var(--amber); }
+.mem-seg.on.lvl-3 { background: var(--blue); }
+.mem-seg.on.lvl-4 { background: var(--green); }
+.srs-due { font-size: .74rem; color: var(--muted); font-weight: 700; }
+.srs-due.is-due { color: var(--coral); }
+.srs-hard-pill {
+  display: inline-block; font-size: .7rem; font-weight: 800;
+  padding: 1px 6px; border-radius: 999px; background: rgba(255, 150, 0, .18); color: var(--amber);
+}

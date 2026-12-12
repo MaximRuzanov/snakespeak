@@ -17,6 +17,66 @@
   var HEART_REGEN_MS = 60 * 60 * 1000;      // +1 ❤️ каждый час
   var HEART_CAP_24H = 5;                    // макс 5 ❤️ ручным восстановлением за 24 ч
   var DAY_MS = 24 * 60 * 60 * 1000;
+  var CURRICULUM_VER = '14';
+  var LEVEL_UNIT_COUNT = 60;
+  var TOTAL_COURSE_UNITS = LEVEL_ORDER.length * LEVEL_UNIT_COUNT;
+  window.LQ_LEVELS = window.LQ_LEVELS || {};
+  var _levelLoading = {};
+  var _modExpanded = {};
+
+  function getLevelUnits(lv) {
+    if (window.LQ_LEVELS && window.LQ_LEVELS[lv] && window.LQ_LEVELS[lv].length) {
+      return window.LQ_LEVELS[lv];
+    }
+    return DATA.UNITS.filter(function (u) { return u.level === lv; });
+  }
+
+  function getAllLoadedUnits() {
+    var out = [];
+    LEVEL_ORDER.forEach(function (lv) {
+      var arr = getLevelUnits(lv);
+      for (var i = 0; i < arr.length; i++) out.push(arr[i]);
+    });
+    return out;
+  }
+
+  function findUnitById(uid) {
+    var all = getAllLoadedUnits();
+    for (var i = 0; i < all.length; i++) {
+      if (all[i].id === uid) return all[i];
+    }
+    return null;
+  }
+
+  function ensureLevelLoaded(lv, cb) {
+    if (LEVEL_ORDER.indexOf(lv) === -1) lv = 'A0';
+    if (window.LQ_LEVELS && window.LQ_LEVELS[lv] && window.LQ_LEVELS[lv].length) {
+      if (cb) cb(window.LQ_LEVELS[lv]);
+      return;
+    }
+    if (_levelLoading[lv]) {
+      if (cb) _levelLoading[lv].push(cb);
+      return;
+    }
+    _levelLoading[lv] = cb ? [cb] : [];
+    var s = document.createElement('script');
+    s.src = 'curriculum/' + lv.toLowerCase() + '.js?v=' + CURRICULUM_VER;
+    s.async = true;
+    s.onload = function () {
+      var cbs = _levelLoading[lv] || [];
+      delete _levelLoading[lv];
+      var units = getLevelUnits(lv);
+      cbs.forEach(function (fn) { try { fn(units); } catch (e) {} });
+    };
+    s.onerror = function () {
+      var cbs = _levelLoading[lv] || [];
+      delete _levelLoading[lv];
+      var units = getLevelUnits(lv);
+      cbs.forEach(function (fn) { try { fn(units); } catch (e) {} });
+    };
+    document.head.appendChild(s);
+  }
+
 
   function $(id) { return document.getElementById(id); }
   function esc(s) { return String(s || '').replace(/[&<>"']/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]; }); }
@@ -82,7 +142,9 @@
       soundOn: true,
       onboarded: false,
       audioSkipUntil: 0,
-      filterLevel: 'ALL',
+      filterLevel: 'A0',
+      dailyReviewDate: '',
+      dailyReviewStreak: 0,
       cinemaCat: 'all'
     };
   }
@@ -108,6 +170,7 @@
     if (!st.heartsTs) st.heartsTs = Date.now();
     if (!Array.isArray(st.heartRestoreLog)) st.heartRestoreLog = [];
     if (!Array.isArray(st.energyBonusLog)) st.energyBonusLog = [];
+    if (!st.filterLevel || st.filterLevel === 'ALL' || LEVEL_ORDER.indexOf(st.filterLevel) === -1) st.filterLevel = st.level || 'A0';
     return st;
   }
 
@@ -310,9 +373,98 @@
 
   function addWordsToSrs(unit) {
     if (!unit || !unit.words) return;
+    var topic = unit.modTitle || unit.title || '';
     unit.words.forEach(function (w) {
-      if (!state.srs[w.en]) state.srs[w.en] = { en: w.en, ru: w.ru, tr: w.tr || '', strength: 1, nextTs: Date.now() + 86400000 };
+      if (!state.srs[w.en]) {
+        state.srs[w.en] = {
+          en: w.en,
+          ru: w.ru,
+          tr: w.tr || '',
+          ivl: 1,
+          rep: 1,
+          ease: 2.5,
+          lapses: 0,
+          topic: topic,
+          nextTs: Date.now() + DAY_MS
+        };
+      }
     });
+  }
+
+  function isHardSrsWord(w) {
+    return !!w && ((w.lapses || 0) > 0 || (typeof w.ease === 'number' && w.ease < 2.3));
+  }
+
+  function updateSrsWord(en, ok) {
+    var w = state.srs && state.srs[en];
+    if (!w) return;
+    var ease = typeof w.ease === 'number' ? w.ease : 2.5;
+    var rep = w.rep || 0;
+    var ivl = w.ivl || 1;
+    if (ok) {
+      rep += 1;
+      if (rep === 1) ivl = 1;
+      else if (rep === 2) ivl = 3;
+      else if (rep === 3) ivl = 7;
+      else ivl = Math.min(60, Math.round(ivl * ease));
+      ease = Math.min(2.8, +(ease + 0.1).toFixed(2));
+    } else {
+      rep = 0;
+      ivl = 1;
+      w.lapses = (w.lapses || 0) + 1;
+      ease = Math.max(1.3, +(ease - 0.2).toFixed(2));
+    }
+    w.rep = rep;
+    w.ivl = ivl;
+    w.ease = ease;
+    w.nextTs = Date.now() + ivl * DAY_MS;
+  }
+
+  function getDueSrsWords() {
+    var now = Date.now();
+    return Object.keys(state.srs || {}).map(function (k) { return state.srs[k]; })
+      .filter(function (w) { return w && (w.nextTs || 0) <= now; })
+      .sort(function (a, b) {
+        var ah = isHardSrsWord(a) ? 1 : 0;
+        var bh = isHardSrsWord(b) ? 1 : 0;
+        if (ah !== bh) return bh - ah;
+        return (a.nextTs || 0) - (b.nextTs || 0);
+      });
+  }
+
+  function getDailyReviewStats() {
+    var allSrs = Object.keys(state.srs || {}).map(function (k) { return state.srs[k]; });
+    var dueWords = getDueSrsWords();
+    var mistakes = state.mistakes || [];
+    var hardDue = dueWords.filter(isHardSrsWord).length;
+    var mastered = allSrs.filter(function (w) { return (w.ivl || 1) >= 7; }).length;
+    return {
+      totalSrs: allSrs.length,
+      dueWords: dueWords,
+      dueWordsCount: dueWords.length,
+      mistakesCount: mistakes.length,
+      hardCount: mistakes.length + hardDue,
+      totalDue: mistakes.length + dueWords.length,
+      masteredCount: mastered,
+      doneToday: state.dailyReviewDate === todayKey()
+    };
+  }
+
+  function srsMemoryLevel(w) {
+    var ivl = (w && w.ivl) || 1;
+    var due = (w && (w.nextTs || 0)) <= Date.now();
+    if (due || (w && (w.lapses || 0) > 0 && ivl <= 1)) return 1;
+    if (ivl < 3) return 2;
+    if (ivl < 14) return 3;
+    return 4;
+  }
+
+  function fmtNextReview(w) {
+    var diff = (w && w.nextTs ? w.nextTs : 0) - Date.now();
+    if (diff <= 0) return 'сегодня';
+    var days = Math.ceil(diff / DAY_MS);
+    if (days <= 1) return 'завтра';
+    return 'через ' + days + ' дн.';
   }
 
   /* ==================== Тема, шапка и навигация ==================== */
@@ -492,76 +644,206 @@
     }
   }
 
-  /* ==================== 1. Вкладка «Путь» ==================== */
-  function unitStatus(unit, idx) {
+  /* ==================== 1. Вкладка «Путь» (240 уроков · 4 уровня × 12 модулей × 5 уроков) ==================== */
+  function unitStatus(unit, idx, levelUnits) {
     if (state.completed[unit.id]) return state.completed[unit.id];
     var lvIdx = LEVEL_ORDER.indexOf(unit.level);
     var curLvIdx = LEVEL_ORDER.indexOf(state.level);
     if (lvIdx < curLvIdx) return 'unlocked';
     if (lvIdx === curLvIdx) {
-      var firstOpen = DATA.UNITS.find(function (u) { return u.level === state.level && !state.completed[u.id]; });
+      var list = levelUnits || getLevelUnits(unit.level);
+      var firstOpen = list.find(function (u) { return !state.completed[u.id]; });
       if (firstOpen && firstOpen.id === unit.id) return 'current';
       return 'unlocked';
     }
-    if (idx > 0 && state.completed[DATA.UNITS[idx - 1].id]) return 'current';
+    if (idx > 0 && levelUnits && state.completed[levelUnits[idx - 1].id]) return 'current';
     return 'locked';
+  }
+
+  function countDoneForLevel(lv) {
+    var prefix = lv.toLowerCase() + '-';
+    var n = 0;
+    Object.keys(state.completed || {}).forEach(function (k) {
+      if (k.indexOf(prefix) === 0 && state.completed[k]) n++;
+    });
+    return n;
   }
 
   function renderPath() {
     var el = $('view-path');
+    var activeLv = (state.filterLevel && LEVEL_ORDER.indexOf(state.filterLevel) !== -1) ? state.filterLevel : (state.level || 'A0');
+    if (state.filterLevel !== activeLv) state.filterLevel = activeLv;
+
     var chips = '<div class="level-tabs" role="tablist">' +
-      ['ALL'].concat(LEVEL_ORDER).map(function (lv) {
-        var lbl = lv === 'ALL' ? 'Все' : lv;
-        return '<button type="button" class="level-chip' + (state.filterLevel === lv ? ' is-on' : '') + '" data-flv="' + lv + '">' + lbl + '</button>';
+      LEVEL_ORDER.map(function (lv) {
+        var cnt = countDoneForLevel(lv);
+        return '<button type="button" class="level-chip' + (activeLv === lv ? ' is-on' : '') + '" data-flv="' + lv + '">' +
+          lv + ' <span class="lv-cnt">' + cnt + '/' + LEVEL_UNIT_COUNT + '</span></button>';
       }).join('') + '</div>';
 
-    var units = DATA.UNITS.filter(function (u) { return state.filterLevel === 'ALL' || u.level === state.filterLevel; });
-    var html = chips;
-    var offsets = ['off-0', 'off-1', 'off-2'];
+    if (!window.LQ_LEVELS[activeLv] || !window.LQ_LEVELS[activeLv].length) {
+      el.innerHTML = chips + '<div class="card" style="text-align:center;padding:28px 16px">' +
+        snakeImg('smart', 64, true) +
+        '<p class="muted" style="margin:10px 0 0">Загружаем уроки уровня <b>' + activeLv + '</b>…</p></div>';
+      el.querySelectorAll('.level-chip').forEach(function (b) {
+        b.addEventListener('click', function () { state.filterLevel = b.getAttribute('data-flv'); saveState(); renderPath(); });
+      });
+      ensureLevelLoaded(activeLv, function () { if (currentView === 'path') renderPath(); });
+      return;
+    }
+
+    var units = window.LQ_LEVELS[activeLv];
+    var doneInLv = units.filter(function (u) { return !!state.completed[u.id]; }).length;
+    var pct = Math.round((doneInLv / units.length) * 100);
+    var curUnit = units.find(function (u) { return !state.completed[u.id]; }) || units[units.length - 1];
+    var curModNum = (curUnit && curUnit.modNum) || 1;
+    var totalMods = Math.max(1, Math.ceil(units.length / 5));
+
+    var progressCard = '<div class="level-progress-card">' +
+      '<div class="lp-top">' +
+        '<span class="lp-title">Уровень ' + activeLv + ' · <b>' + doneInLv + ' / ' + units.length + '</b> уроков</span>' +
+        '<span class="lp-mod">Модуль ' + curModNum + ' из ' + totalMods + '</span>' +
+      '</div>' +
+      '<div class="lp-bar"><div class="lp-fill" style="width:' + pct + '%"></div></div>' +
+    '</div>';
 
     var guestNow = isGuestMode();
-    units.forEach(function (unit) {
-      var globalIdx = DATA.UNITS.indexOf(unit);
-      var guestLocked = guestNow && globalIdx > 0;
-      var st = guestLocked ? 'guest_locked' : unitStatus(unit, globalIdx);
-      var off = offsets[globalIdx % 3];
-      var cost = unitEnergyCost(unit);
-      var nodeCls = guestLocked ? 'locked' : (st === 'done' || st === 'tested' ? 'done' : st === 'current' ? 'current' : st === 'unlocked' ? 'unlocked' : 'locked');
-      var badge = st === 'current' ? '<button type="button" class="node-tag" data-unit="' + unit.id + '">Начать · ' + cost + ' ⚡</button>' : '';
-      var mascot = st === 'current' ? '<div class="node-mascot">' + snakeImg('idle', 64, true) + '</div>' : '';
-      var sub = guestLocked ? '🔒 Создайте профиль, чтобы открыть' : (st === 'done' ? 'Пройдено ✓ · ' + cost + ' ⚡' : st === 'tested' ? 'Открыто тестом ✓ · ' + cost + ' ⚡' : st === 'locked' ? 'Пройдите предыдущий блок или Тест' : unit.subtitle + ' · ' + cost + ' ⚡');
-      var iconTxt = guestLocked ? '🔒' : (st === 'done' || st === 'tested' ? '★' : unit.icon);
-      html += '<section class="unit-section">' +
-        '<div class="unit-banner lv-' + unit.level + '">' +
-          '<div><div class="unit-kicker">Уровень ' + unit.level + '</div><div class="unit-title">' + esc(unit.title) + '</div></div>' +
-          '<button type="button" class="guide-btn" data-guide="' + unit.id + '">📖 Шпаргалка</button>' +
+    var dailyCard = '';
+    if (!guestNow) {
+      var dr = getDailyReviewStats();
+      if (dr.totalSrs > 0 || dr.mistakesCount > 0) {
+        if (dr.totalDue > 0) {
+          var subHard = dr.hardCount > 0 ? ' (' + dr.hardCount + ' ошибок/сложных тем)' : '';
+          dailyCard = '<div class="daily-rev-card">' +
+            '<div class="daily-rev-head">' +
+              snakeImg('smart', 40, true) +
+              '<div class="daily-rev-text">' +
+                '<div class="daily-rev-title">🔁 Повторение дня · ' + dr.totalDue + ' заданий' + subHard + '</div>' +
+                '<div class="daily-rev-sub">Освежите память и сохраните 🔥 · приоритет ошибок и сложного</div>' +
+              '</div>' +
+            '</div>' +
+            '<button type="button" id="pathDailyRevBtn" class="btn3d green sm daily-rev-btn">Повторить (0 ⚡)</button>' +
+          '</div>';
+        } else {
+          dailyCard = '<div class="daily-rev-done">' +
+            '<span>✓ Повторение на сегодня выполнено · следующее завтра' + (state.dailyReviewStreak ? ' (серия: ' + state.dailyReviewStreak + ' дн.)' : '') + '</span>' +
+            '<button type="button" id="pathDailyRevBtn" class="daily-rev-extra">Ещё раз</button>' +
+          '</div>';
+        }
+      }
+    }
+
+    var mods = [];
+    var modMap = {};
+    units.forEach(function (u, idx) {
+      var mid = u.modId || (activeLv.toLowerCase() + '-m' + (u.modNum || 1));
+      if (!modMap[mid]) {
+        modMap[mid] = {
+          modId: mid,
+          modNum: u.modNum || (mods.length + 1),
+          modTitle: u.modTitle || u.title,
+          modIcon: u.modIcon || u.icon,
+          units: []
+        };
+        mods.push(modMap[mid]);
+      }
+      modMap[mid].units.push({ unit: u, idx: idx });
+    });
+
+    var offsets = ['off-0', 'off-1', 'off-2'];
+    var html = chips + progressCard + dailyCard;
+    var hasCurrentNode = false;
+
+    mods.forEach(function (mod) {
+      var doneMod = mod.units.filter(function (x) { return !!state.completed[x.unit.id]; }).length;
+      var allModDone = doneMod === mod.units.length && mod.units.length > 0;
+      var isCollapsed = allModDone && !_modExpanded[mod.modId];
+
+      if (isCollapsed) {
+        html += '<button type="button" class="mod-collapsed" data-mod-toggle="' + esc(mod.modId) + '">' +
+          '<span class="mod-col-left">✓ Модуль ' + mod.modNum + ' · ' + esc(mod.modTitle) + '</span>' +
+          '<span class="mod-col-right">' + doneMod + '/' + mod.units.length + ' ▾</span>' +
+        '</button>';
+        return;
+      }
+
+      var firstUnit = mod.units[0].unit;
+      html += '<section class="unit-section" data-mod="' + esc(mod.modId) + '">' +
+        '<div class="unit-banner lv-' + activeLv + '">' +
+          '<div><div class="unit-kicker">Уровень ' + activeLv + ' · Модуль ' + mod.modNum + ' из ' + totalMods + ' (' + doneMod + '/' + mod.units.length + ')</div>' +
+          '<div class="unit-title">' + esc(mod.modIcon) + ' ' + esc(mod.modTitle) + '</div></div>' +
+          '<div style="display:flex;gap:6px;align-items:center">' +
+            (allModDone ? '<button type="button" class="guide-btn" data-mod-toggle="' + esc(mod.modId) + '">▴ Свернуть</button>' : '') +
+            '<button type="button" class="guide-btn" data-guide="' + firstUnit.id + '">📖 Шпаргалка</button>' +
+          '</div>' +
         '</div>' +
-        '<div class="path-nodes"><div class="node-wrap ' + off + '">' +
+        '<div class="path-nodes">';
+
+      mod.units.forEach(function (entry, localIdx) {
+        var unit = entry.unit;
+        var idx = entry.idx;
+        var guestLocked = guestNow && unit.id !== 'a0-1';
+        var st = guestLocked ? 'guest_locked' : unitStatus(unit, idx, units);
+        if (st === 'current') hasCurrentNode = true;
+        var off = offsets[localIdx % 3];
+        var cost = unitEnergyCost(unit);
+        var nodeCls = guestLocked ? 'locked' : (st === 'done' || st === 'tested' ? 'done' : st === 'current' ? 'current' : st === 'unlocked' ? 'unlocked' : 'locked');
+        var badge = st === 'current' ? '<button type="button" class="node-tag" data-unit="' + unit.id + '">Начать · ' + cost + ' ⚡</button>' : '';
+        var mascot = st === 'current' ? '<div class="node-mascot">' + snakeImg('idle', 60, true) + '</div>' : '';
+        var sub = guestLocked ? '🔒 Создайте профиль, чтобы открыть' : (st === 'done' ? 'Пройдено ✓ · ' + cost + ' ⚡' : st === 'tested' ? 'Открыто тестом ✓ · ' + cost + ' ⚡' : st === 'locked' ? 'Пройдите предыдущий уровень или Тест' : unit.subtitle + ' · ' + cost + ' ⚡');
+        var iconTxt = guestLocked ? '🔒' : (st === 'done' || st === 'tested' ? '★' : unit.icon);
+        html += '<div class="node-wrap ' + off + '">' +
           badge +
           '<button type="button" class="node-btn ' + nodeCls + '" data-unit="' + unit.id + '"' + (guestLocked ? ' data-glocked="1"' : '') + ' aria-label="' + esc(unit.title) + '">' + iconTxt + '</button>' +
           mascot +
           '<div class="node-label">' + esc(unit.title) + '</div>' +
           '<div class="node-sub">' + esc(sub) + '</div>' +
-        '</div></div>' +
-      '</section>';
+        '</div>';
+      });
+      html += '</div></section>';
     });
+
+    if (hasCurrentNode) {
+      html += '<button type="button" id="jumpCurrentBtn" class="jump-current-btn">↓ К текущему уроку</button>';
+    }
     el.innerHTML = html;
 
     el.querySelectorAll('.level-chip').forEach(function (b) {
-      b.addEventListener('click', function () { state.filterLevel = b.getAttribute('data-flv'); saveState(); renderPath(); });
+      b.addEventListener('click', function () {
+        state.filterLevel = b.getAttribute('data-flv');
+        saveState();
+        renderPath();
+      });
+    });
+    if ($('pathDailyRevBtn')) {
+      $('pathDailyRevBtn').addEventListener('click', startDailyReview);
+    }
+    el.querySelectorAll('[data-mod-toggle]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var mid = b.getAttribute('data-mod-toggle');
+        _modExpanded[mid] = !_modExpanded[mid];
+        renderPath();
+      });
     });
     el.querySelectorAll('[data-guide]').forEach(function (b) {
       b.addEventListener('click', function () { openGuideModal(b.getAttribute('data-guide')); });
     });
+    if ($('jumpCurrentBtn')) {
+      $('jumpCurrentBtn').addEventListener('click', function () {
+        var curEl = el.querySelector('.node-btn.current');
+        if (curEl) curEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      });
+    }
     el.querySelectorAll('[data-unit]').forEach(function (b) {
       b.addEventListener('click', function () {
-        if (b.getAttribute('data-glocked') === '1') { openGuestLockModal('Все уроки курса'); return; }
+        if (b.getAttribute('data-glocked') === '1') { openGuestLockModal('Все 240 уроков курса'); return; }
         var uid = b.getAttribute('data-unit');
-        var u = DATA.UNITS.find(function (x) { return x.id === uid; });
-        var st = unitStatus(u, DATA.UNITS.indexOf(u));
+        var u = findUnitById(uid);
+        if (!u) return;
+        var st = unitStatus(u, units.indexOf(u), units);
         if (st === 'locked') {
           openModal(
-            '<div class="hero-snake">' + snakeImg('smart', 64, true) + '<div><h2 class="snake-scale-text">Блок уровня ' + u.level + '</h2><p class="muted" style="margin:4px 0 0">Пройдите предыдущие уроки или запустите «Тест уровня», чтобы открыть этот уровень сразу.</p></div></div>' +
+            '<div class="hero-snake">' + snakeImg('smart', 64, true) + '<div><h2 class="snake-scale-text">Урок уровня ' + u.level + '</h2><p class="muted" style="margin:4px 0 0">Пройдите предыдущий уровень или запустите «Тест уровня», чтобы открыть этот уровень сразу.</p></div></div>' +
             '<div class="modal-actions">' +
               '<button type="button" class="btn3d blue full" id="mStartTest">🎓 Пройти тест уровня (0 ⚡)</button>' +
               '<button type="button" class="btn3d full" id="mUnlockAnyway">Открыть урок (' + unitEnergyCost(u) + ' ⚡)</button>' +
@@ -1060,33 +1342,58 @@
     });
   }
 
-  /* ==================== 4. Вкладка «Словарь / Повторение» ==================== */
+  /* ==================== 4. Вкладка «Словарь / Повторение (SM-2)» ==================== */
   function renderReview() {
     var el = $('view-review');
     if (isGuestMode()) {
-      renderGuestLockedView(el, 'Работа над ошибками и испытания', 'Создайте бесплатный профиль (без почты и ПДн), чтобы сохранять ошибки, повторять слова и проходить испытания.');
+      renderGuestLockedView(el, 'Повторение и работа над ошибками', 'Создайте бесплатный профиль (без почты и ПДн), чтобы сохранять ошибки, ежедневно повторять слова по алгоритму SM-2 и проходить испытания.');
       return;
     }
-    var srsList = Object.keys(state.srs).map(function (k) { return state.srs[k]; });
-    var mistakesCount = state.mistakes.length;
+    var dr = getDailyReviewStats();
+    var srsList = Object.keys(state.srs || {}).map(function (k) { return state.srs[k]; }).sort(function (a, b) {
+      var ah = isHardSrsWord(a) ? 1 : 0;
+      var bh = isHardSrsWord(b) ? 1 : 0;
+      if (ah !== bh) return bh - ah;
+      return (a.nextTs || 0) - (b.nextTs || 0);
+    });
+
     var html = '<div class="card">' +
-      '<div class="hero-snake">' + snakeImg(mistakesCount ? 'oops' : 'happy', 64, true) +
-        '<div><h2 class="snake-scale-text" style="margin:0">Работа над ошибками</h2><p class="muted" style="margin:4px 0 0">' +
-        (mistakesCount ? 'Накопилось ' + mistakesCount + ' сложных заданий. Повторение бесплатно (0 ⚡) и заряжает +' + ENERGY_DRILL_GAIN + ' ⚡ (лимит ' + ENERGY_BONUS_CAP_24H + ' ⚡/24 ч)!' : 'Ошибок пока нет — можно повторить слова (+' + ENERGY_DRILL_GAIN + ' ⚡) или пройти испытание за ❤️ жизнь.') +
+      '<div class="hero-snake">' + snakeImg(dr.totalDue ? 'smart' : 'happy', 64, true) +
+        '<div><h2 class="snake-scale-text" style="margin:0">🗓 Ежедневное повторение (SM-2)</h2><p class="muted" style="margin:4px 0 0">' +
+        (dr.totalDue
+          ? 'На сегодня готово <b>' + dr.totalDue + ' заданий</b>' + (dr.hardCount ? ' (приоритет: ' + dr.hardCount + ' ошибок и сложных тем)' : '') + '. Бесплатно (0 ⚡), интервалы 1 → 3 → 7 → 14 → 30 дней.'
+          : (dr.totalSrs ? 'Все слова на сегодня повторены! Следующая очередь созреет завтра.' : 'Пройдите первый урок — слова автоматически попадут в ежедневное повторение.')) +
         '</p></div></div>' +
+      '<div class="grid-2" style="margin-bottom:10px">' +
+        '<div class="stat-box"><span class="stat-val" style="color:var(--coral)">' + dr.totalDue + '</span><span class="stat-lbl">На сегодня</span></div>' +
+        '<div class="stat-box"><span class="stat-val" style="color:var(--amber)">' + dr.hardCount + '</span><span class="stat-lbl">Ошибки / сложное</span></div>' +
+        '<div class="stat-box"><span class="stat-val" style="color:var(--green)">' + dr.masteredCount + ' / ' + dr.totalSrs + '</span><span class="stat-lbl">Закреплено (7+ дн.)</span></div>' +
+        '<div class="stat-box"><span class="stat-val" style="color:var(--blue)">🔥 ' + (state.dailyReviewStreak || 0) + ' дн.</span><span class="stat-lbl">Серия повторений</span></div>' +
+      '</div>' +
       '<div style="display:flex;gap:8px;flex-wrap:wrap">' +
-        '<button type="button" id="revEnergyBtn" class="btn3d green" style="flex:1">⚡ Повторить слова (+' + ENERGY_DRILL_GAIN + ' ⚡)</button>' +
+        '<button type="button" id="revDailySrsBtn" class="btn3d green" style="flex:1">🔁 Повторение дня (0 ⚡)</button>' +
+        '<button type="button" id="revEnergyBtn" class="btn3d" style="flex:1">⚡ Зарядка (+' + ENERGY_DRILL_GAIN + ' ⚡)</button>' +
         '<button type="button" id="revHeartBtn" class="btn3d blue" style="flex:1">❤️ Восстановить жизнь</button>' +
       '</div>' +
     '</div>';
 
-    html += '<div class="card"><h3 style="font-family:\'El Messiri\',serif;font-size:1.18rem">Личный словарь (' + srsList.length + ')</h3>';
+    html += '<div class="card"><h3 style="font-family:\'El Messiri\',serif;font-size:1.18rem;margin:0 0 8px">Личный словарь (' + srsList.length + ')</h3>';
     if (!srsList.length) {
       html += '<p class="muted">Слова появятся здесь автоматически после первого урока или теста уровня.</p>';
     } else {
-      srsList.forEach(function (w) {
+      srsList.slice(0, 120).forEach(function (w) {
+        var mem = srsMemoryLevel(w);
+        var segs = [1, 2, 3, 4].map(function (n) {
+          return '<span class="mem-seg' + (n <= mem ? (' on lvl-' + mem) : '') + '"></span>';
+        }).join('');
+        var dueLbl = fmtNextReview(w);
+        var hardBadge = isHardSrsWord(w) ? '<span class="srs-hard-pill">⚠️ сложное</span>' : '';
         html += '<div class="word-row">' +
-          '<div><div class="word-en">' + esc(w.en) + ' <span class="word-tr">' + esc(w.tr || '') + '</span></div><div class="word-ru">' + esc(w.ru) + '</div></div>' +
+          '<div style="min-width:0;flex:1">' +
+            '<div class="word-en">' + esc(w.en) + ' <span class="word-tr">' + esc(w.tr || '') + '</span> ' + hardBadge + '</div>' +
+            '<div class="word-ru">' + esc(w.ru) + '</div>' +
+            '<div class="srs-meta"><span class="mem-bar" title="Прочность памяти">' + segs + '</span><span class="srs-due' + (dueLbl === 'сегодня' ? ' is-due' : '') + '">' + dueLbl + ' · интервал ' + (w.ivl || 1) + ' дн.</span></div>' +
+          '</div>' +
           '<button type="button" class="speak-btn" data-say="' + esc(w.en) + '" aria-label="Озвучить">🔊</button>' +
         '</div>';
       });
@@ -1094,6 +1401,7 @@
     html += '</div>';
     el.innerHTML = html;
 
+    $('revDailySrsBtn').addEventListener('click', startDailyReview);
     $('revEnergyBtn').addEventListener('click', startEnergyMistakeDrill);
     $('revHeartBtn').addEventListener('click', function () { openHeartsModal(false); });
     el.querySelectorAll('[data-say]').forEach(function (b) {
@@ -1465,7 +1773,7 @@
   function closeModal() { activeLiveModal = null; $('modalBack').hidden = true; }
 
   function openGuideModal(unitId) {
-    var u = DATA.UNITS.find(function (x) { return x.id === unitId; });
+    var u = findUnitById(unitId);
     if (!u) return;
     var cost = unitEnergyCost(u);
     var rules = u.guide.rules.map(function (r) { return '<div class="rule-item">💡 ' + esc(r) + '</div>'; }).join('');
@@ -1531,12 +1839,115 @@
     renderQuestion();
   }
 
+  function startDailyReview() {
+    var allUnits = getAllLoadedUnits();
+    var allWords = [];
+    allUnits.forEach(function (u) { (u.words || []).forEach(function (w) { allWords.push(w); }); });
+
+    var queue = [];
+    var mistakes = (state.mistakes || []).slice(0, 4);
+    mistakes.forEach(function (m) {
+      var copy = Object.assign({}, m, { reviewTag: '⚠️ Прошлая ошибка', _mistakePrompt: m.prompt });
+      queue.push(copy);
+    });
+
+    var due = getDueSrsWords();
+    var picked = due.slice(0, 8);
+    if (picked.length < 4) {
+      var extra = Object.keys(state.srs || {}).map(function (k) { return state.srs[k]; })
+        .filter(function (w) { return picked.indexOf(w) === -1; })
+        .sort(function (a, b) {
+          var ah = isHardSrsWord(a) ? 1 : 0;
+          var bh = isHardSrsWord(b) ? 1 : 0;
+          if (ah !== bh) return bh - ah;
+          return (a.ivl || 1) - (b.ivl || 1);
+        })
+        .slice(0, Math.max(0, 6 - picked.length));
+      picked = picked.concat(extra);
+    }
+
+    if (!picked.length && !queue.length) {
+      openModal(
+        '<div style="text-align:center">' + snakeImg('smart', 72, true) +
+        '<h2 class="snake-scale-text" style="margin-top:8px">Словарь пока пуст</h2>' +
+        '<p class="muted">Пройдите первый урок на вкладке «Путь», и слова сразу появятся в ежедневном повторении.</p></div>' +
+        '<div class="modal-actions"><button type="button" id="mNoSrsOk" class="btn3d green full">К урокам</button></div>'
+      );
+      $('mNoSrsOk').onclick = function () { closeModal(); showView('path'); };
+      return;
+    }
+
+    var distPool = allWords.length >= 6 ? allWords : picked;
+    picked.forEach(function (w, i) {
+      var tag = isHardSrsWord(w) ? '🎯 Сложная тема' : '🔁 Повторение дня';
+      var wrongRu = shuffle(distPool.filter(function (x) { return x.ru !== w.ru; })).slice(0, 3).map(function (x) { return x.ru; });
+      var wrongEn = shuffle(distPool.filter(function (x) { return x.en !== w.en; })).slice(0, 3).map(function (x) { return x.en; });
+      var mod = i % 4;
+      if (mod === 0 && wrongRu.length >= 3) {
+        queue.push({
+          type: 'choice',
+          prompt: 'Вспомните перевод: «' + w.en + '»',
+          speak: w.en,
+          options: shuffle([w.ru].concat(wrongRu)),
+          answer: w.ru,
+          srsWord: w.en,
+          reviewTag: tag
+        });
+      } else if (mod === 1 && Date.now() >= (state.audioSkipUntil || 0) && wrongRu.length >= 3) {
+        queue.push({
+          type: 'listen',
+          mode: 'choice',
+          prompt: 'Послушайте и выберите перевод:',
+          speak: w.en,
+          options: shuffle([w.ru].concat(wrongRu)),
+          answer: w.ru,
+          srsWord: w.en,
+          reviewTag: tag
+        });
+      } else if (mod === 2 && wrongEn.length >= 3) {
+        queue.push({
+          type: 'choice',
+          prompt: 'Как по-английски «' + w.ru + '»?',
+          options: shuffle([w.en].concat(wrongEn)),
+          answer: w.en,
+          srsWord: w.en,
+          reviewTag: tag
+        });
+      } else {
+        queue.push({
+          type: 'type',
+          prompt: 'Введите по-английски: «' + w.ru + '»',
+          hint: 'Подсказка: ' + w.en.slice(0, 2) + '…',
+          accept: [w.en],
+          answer: w.en,
+          srsWord: w.en,
+          reviewTag: tag
+        });
+      }
+    });
+
+    if (picked.length >= 4) {
+      var p4 = picked.slice(0, 4);
+      queue.push({
+        type: 'pairs',
+        prompt: 'Закрепите пары слов из повторения:',
+        pairs: p4.map(function (w) { return [w.en, w.ru]; }),
+        srsWords: p4.map(function (w) { return w.en; }),
+        reviewTag: '🔁 Повторение дня'
+      });
+    }
+
+    session = { kind: 'daily-srs', queue: queue.slice(0, 10), index: 0, mistakes: 0, answered: false, pickedTiles: [], selected: null };
+    openLessonOverlay();
+    renderQuestion();
+  }
+
   function startEnergyMistakeDrill() {
     if (bonusEnergyUsed24h() >= ENERGY_BONUS_CAP_24H) { openEnergyModal(0); return; }
     var pool = [];
     if (state.mistakes.length) pool = state.mistakes.slice(0, 3);
     if (pool.length < 3) {
-      DATA.UNITS.forEach(function (u) {
+      getAllLoadedUnits().forEach(function (u) {
         u.lessons.forEach(function (q) { if (q.type === 'choice' || q.type === 'tiles') pool.push(q); });
       });
     }
@@ -1548,7 +1959,7 @@
   function startEnergyBlitz() {
     if (bonusEnergyUsed24h() >= ENERGY_BONUS_CAP_24H) { openEnergyModal(0); return; }
     var words = [];
-    DATA.UNITS.forEach(function (u) { (u.words || []).forEach(function (w) { words.push(w); }); });
+    getAllLoadedUnits().forEach(function (u) { (u.words || []).forEach(function (w) { words.push(w); }); });
     var picked = shuffle(words).slice(0, 5);
     var qs = picked.map(function (w) {
       var wrong = shuffle(words.filter(function (x) { return x.ru !== w.ru; })).slice(0, 3).map(function (x) { return x.ru; });
@@ -1585,7 +1996,7 @@
   function startHeartPerfectRun() {
     if (manualHeartsUsed24h() >= HEART_CAP_24H) { openHeartsModal(false); return; }
     var tilesPool = [], listenPool = [], typePool = [];
-    DATA.UNITS.forEach(function (u) {
+    getAllLoadedUnits().forEach(function (u) {
       u.lessons.forEach(function (q) {
         if (q.type === 'tiles') tilesPool.push(q);
         else if (q.type === 'listen') listenPool.push(q);
@@ -1597,7 +2008,7 @@
       .concat(shuffle(listenPool).slice(0, 1))
       .concat(shuffle(typePool).slice(0, 2));
     if (qs.length < 5) {
-      DATA.UNITS.forEach(function (u) { u.lessons.forEach(function (q) { if (qs.length < 5 && q.type === 'choice') qs.push(q); }); });
+      getAllLoadedUnits().forEach(function (u) { u.lessons.forEach(function (q) { if (qs.length < 5 && q.type === 'choice') qs.push(q); }); });
     }
     session = { kind: 'heart-perfect', queue: qs.slice(0, 5), index: 0, mistakes: 0, qLimitSec: 25, answered: false, pickedTiles: [], selected: null };
     openLessonOverlay();
@@ -1717,6 +2128,7 @@
         if (leftSec <= 0) failHeartChallenge('Время на вопрос (25 сек) вышло.');
       }, 1000);
     } else if (session.kind === 'heart-trial') $('lessonMeta').textContent = '🐍 ' + (cur + 1) + '/3 · 0 ошибок';
+    else if (session.kind === 'daily-srs') $('lessonMeta').textContent = '🔁 ' + (cur + 1) + '/' + total;
     else if (session.kind === 'energy-drill') $('lessonMeta').textContent = '⚡ ' + (cur + 1) + '/' + total;
     else $('lessonMeta').textContent = '❤️ ' + state.hearts;
 
@@ -1727,7 +2139,8 @@
       session.kind === 'heart-trial' ? '🐍 Испытание змейки' :
       q.type === 'listen' ? '🎧 Аудирование' : q.type === 'tiles' ? '🧩 Соберите фразу' : q.type === 'pairs' ? '🔗 Найдите пары' : q.type === 'type' ? '⌨️ Введите ответ' : '✨ Выбор ответа';
 
-    var html = '<div class="q-badge">' + esc(badge) + '</div><h2 class="q-title">' + esc(q.prompt) + '</h2>';
+    var srsPill = q.reviewTag ? '<span class="q-srs-tag' + (q.reviewTag.indexOf('⚠️') === 0 ? ' is-err' : q.reviewTag.indexOf('🎯') === 0 ? ' is-hard' : '') + '">' + esc(q.reviewTag) + '</span>' : '';
+    var html = '<div class="q-badge-row"><div class="q-badge">' + esc(badge) + '</div>' + srsPill + '</div><h2 class="q-title">' + esc(q.prompt) + '</h2>';
 
     if (q.type === 'choice') {
       if (q.speak) html += '<div class="q-prompt-box"><button type="button" class="speak-btn" id="qSpeakBtn" aria-label="Прослушать">🔊</button><span class="q-prompt-text">' + esc(q.speak) + '</span></div>';
@@ -1949,11 +2362,21 @@
       } else {
         session.curLvIdx = Math.max(0, session.curLvIdx - 1);
       }
-    } else if (!ok) {
-      session.mistakes++;
-      if (session.kind === 'unit') {
-        loseHeart();
-        if (!state.mistakes.some(function (m) { return m.prompt === q.prompt; })) state.mistakes.push(q);
+    } else {
+      if (session.kind === 'daily-srs') {
+        if (q.srsWord) updateSrsWord(q.srsWord, ok);
+        if (q.srsWords) q.srsWords.forEach(function (wEn) { updateSrsWord(wEn, ok); });
+        if (ok && q._mistakePrompt) {
+          state.mistakes = (state.mistakes || []).filter(function (m) { return m.prompt !== q._mistakePrompt; });
+        }
+      }
+      if (!ok) {
+        session.mistakes++;
+        if (session.kind === 'unit') {
+          loseHeart();
+          if (!state.mistakes.some(function (m) { return m.prompt === q.prompt; })) state.mistakes.push(q);
+          if (state.mistakes.length > 30) state.mistakes = state.mistakes.slice(-30);
+        }
       }
     }
     saveState();
@@ -1967,6 +2390,30 @@
 
   function finishLesson() {
     clearQuestionTimer();
+    if (session.kind === 'daily-srs') {
+      var td = todayKey();
+      if (state.dailyReviewDate !== td) {
+        var yd = new Date(Date.now() - DAY_MS);
+        var yKey = yd.getFullYear() + '-' + (yd.getMonth() + 1) + '-' + yd.getDate();
+        state.dailyReviewStreak = (state.dailyReviewDate === yKey ? (state.dailyReviewStreak || 0) : 0) + 1;
+        state.dailyReviewDate = td;
+      }
+      state.xp += 20;
+      bumpStreak();
+      saveState();
+      renderTopbar();
+      chime(true);
+      var rem = getDailyReviewStats().totalDue;
+      openModal(
+        '<div style="text-align:center">' + snakeImg('happy', 96, true) +
+        '<h2 class="snake-scale-text" style="margin-top:8px">Повторение дня пройдено!</h2>' +
+        '<p class="muted">+20 XP · Серия повторений: <b>' + (state.dailyReviewStreak || 1) + ' дн.</b><br>' +
+        (rem ? 'Осталось заданий на сегодня: ' + rem + '.' : 'Все слова и ошибки на сегодня закреплены!') + '</p></div>' +
+        '<div class="modal-actions"><button type="button" id="mDailySrsDone" class="btn3d green full">Отлично</button></div>'
+      );
+      $('mDailySrsDone').onclick = function () { closeModal(); closeLesson(); showView(currentView === 'review' ? 'review' : 'path'); };
+      return;
+    }
     if (session.kind === 'energy-drill') {
       var gained = grantBonusEnergy(ENERGY_DRILL_GAIN);
       state.mistakes = state.mistakes.slice(3);
@@ -1991,7 +2438,7 @@
     var xpGain = session.mistakes === 0 ? 30 : 20;
     state.xp += xpGain;
     bumpStreak();
-    var allLvDone = DATA.UNITS.filter(function (x) { return x.level === state.level; }).every(function (x) { return !!state.completed[x.id]; });
+    var allLvDone = getLevelUnits(state.level).every(function (x) { return !!state.completed[x.id]; });
     var curIdx = LEVEL_ORDER.indexOf(state.level);
     if (allLvDone && curIdx < LEVEL_ORDER.length - 1) state.level = LEVEL_ORDER[curIdx + 1];
     saveState();
@@ -2013,7 +2460,7 @@
     else if ((session.okByLv.A1 || 0) >= 1 && (session.okByLv.A0 || 0) >= 1) assigned = 'A1';
     state.level = assigned;
     var assignedIdx = LEVEL_ORDER.indexOf(assigned);
-    DATA.UNITS.forEach(function (u) {
+    getAllLoadedUnits().forEach(function (u) {
       if (LEVEL_ORDER.indexOf(u.level) < assignedIdx) {
         if (!state.completed[u.id]) state.completed[u.id] = 'tested';
         addWordsToSrs(u);
@@ -2032,7 +2479,7 @@
       '<p class="muted">' + esc(lvObj.desc) + '. Предыдущие блоки открыты (+30 XP).</p></div>' +
       '<div class="modal-actions"><button type="button" id="mTestDone" class="btn3d green full">Открыть мой путь (' + assigned + ')</button></div>'
     );
-    $('mTestDone').onclick = function () { closeModal(); closeLesson(); showView('path'); };
+    $('mTestDone').onclick = function () { state.filterLevel = assigned; saveState(); closeModal(); closeLesson(); showView('path'); };
   }
 
   /* ==================== Тик-таймер (⚡, ❤️ и таймер обновления 10 клипов раз в час) ==================== */
@@ -2067,5 +2514,5 @@
   renderTopbar();
   showView('path');
   if (isGuestMode() && !state.onboarded) showWelcomeModal();
-  window.__lq = { state: state, startPlacementTest: startPlacementTest, showView: showView, openEnergyModal: openEnergyModal, openHeartsModal: openHeartsModal, openAuthModal: openAuthModal };
+  window.__lq = { state: state, startPlacementTest: startPlacementTest, startDailyReview: startDailyReview, ensureLevelLoaded: ensureLevelLoaded, getDailyReviewStats: getDailyReviewStats, showView: showView, openEnergyModal: openEnergyModal, openHeartsModal: openHeartsModal, openAuthModal: openAuthModal };
 })();
