@@ -505,19 +505,33 @@
     $('mCloseSit').onclick = closeModal;
   }
 
+  function turnBotEn(t) { return (t && (t.npc || t.botEn)) || ''; }
+  function turnBotRu(t) { return (t && (t.npcRu || t.botRu)) || ''; }
+  function turnSample(t) { return (t && (t.expected || t.sample)) || ''; }
+  function turnAccepts(t) {
+    var arr = [];
+    if (t && Array.isArray(t.accept)) arr = arr.concat(t.accept);
+    if (t && Array.isArray(t.keywords)) arr = arr.concat(t.keywords);
+    if (t && Array.isArray(t.expect)) arr = arr.concat(t.expect);
+    return arr;
+  }
+
   function evaluateDialogueReply(spoken, turn) {
     var n = normText(spoken);
+    var sample = turnSample(turn);
     if (!n) return { ok: false, reason: 'Ничего не распознано. Надиктуйте фразу или введите ответ текстом.' };
     var hits = 0;
-    (turn.expect || []).forEach(function (kw) {
+    turnAccepts(turn).forEach(function (kw) {
+      if (!kw) return;
       if (n.indexOf(normText(kw)) !== -1) { hits++; return; }
       if (window.LQ_VOSK && window.LQ_VOSK.fuzzyMatchesPhrase(spoken, kw)) hits++;
     });
-    if (window.LQ_VOSK && turn.sample && window.LQ_VOSK.fuzzyMatchesPhrase(spoken, turn.sample)) {
+    if (window.LQ_VOSK && sample && window.LQ_VOSK.fuzzyMatchesPhrase(spoken, sample)) {
       hits = Math.max(hits, 2);
     }
     if (hits >= 1) return { ok: true, reason: 'Отлично! Живой и естественный ответ.' };
-    return { ok: false, reason: 'Попробуйте включить ключевые слова, например: «' + turn.sample + '».' };
+    var hintMsg = turn.hint ? (' ' + turn.hint) : (sample ? (' Например: «' + sample + '».') : '');
+    return { ok: false, reason: 'Попробуйте чуть точнее.' + hintMsg };
   }
 
   var dlgSession = null;
@@ -531,8 +545,9 @@
   function buildDialogueGrammar(dlg, turn) {
     var words = [];
     (dlg.phrases || []).forEach(function (p) { words.push(p.en); });
-    (turn.expect || []).forEach(function (e) { words.push(e); });
-    if (turn.sample) words.push(turn.sample);
+    turnAccepts(turn).forEach(function (e) { words.push(e); });
+    var sample = turnSample(turn);
+    if (sample) words.push(sample);
     return words;
   }
 
@@ -562,15 +577,15 @@
         '</div>' +
         '<div class="dlg-bubble">' +
           '<div class="dlg-en-row">' +
-            '<div class="dlg-en">' + esc(turn.botEn) + '</div>' +
+            '<div class="dlg-en">' + esc(turnBotEn(turn)) + '</div>' +
             '<div style="display:flex;gap:6px;flex-shrink:0">' +
               '<button type="button" class="speak-btn" id="dlgSpeakBtn" aria-label="Озвучить">🔊</button>' +
               '<button type="button" class="btn3d sm" id="dlgSlowBtn" title="Медленно">🐢</button>' +
             '</div>' +
           '</div>' +
-          '<div class="dlg-ru">' + esc(turn.botRu) + '</div>' +
+          '<div class="dlg-ru">' + esc(turnBotRu(turn)) + '</div>' +
         '</div>' +
-        '<div class="dlg-goal"><b>Ваша задача:</b> ' + esc(turn.goalRu) + ' <span class="muted">· Пример: «' + esc(turn.sample) + '»</span></div>' +
+        '<div class="dlg-goal"><b>Ваша задача:</b> ' + esc(turn.goalRu) + ' <span class="muted">· Пример: «' + esc(turnSample(turn)) + '»</span></div>' +
         '<div class="dlg-controls-row">' +
           '<button type="button" id="dlgMicBtn" class="btn3d green mic-btn-compact">🎙️ Говорить</button>' +
           '<button type="button" id="dlgToggleText" class="btn3d sm">⌨️ Текстом</button>' +
@@ -621,9 +636,9 @@
       else renderDialogueTurn(true);
     };
 
-    $('dlgSpeakBtn').onclick = function () { speak(turn.botEn, false); };
-    $('dlgSlowBtn').onclick = function () { speak(turn.botEn, true); };
-    $('dlgSampleSay').onclick = function () { speak(turn.sample, false); };
+    $('dlgSpeakBtn').onclick = function () { speak(turnBotEn(turn), false); };
+    $('dlgSlowBtn').onclick = function () { speak(turnBotEn(turn), true); };
+    $('dlgSampleSay').onclick = function () { speak(turnSample(turn), false); };
 
     function clearErrorNow() {
       if (ds.feedback && !ds.feedback.ok) {
@@ -737,7 +752,7 @@
       });
     };
 
-    if (autoSpeak) setTimeout(function () { speak(turn.botEn, false); }, 180);
+    if (autoSpeak) setTimeout(function () { speak(turnBotEn(turn), false); }, 180);
   }
 
   function finishVoiceDialogue() {
@@ -792,7 +807,7 @@
       html += '<button type="button" class="cinema-tile' + (done ? ' is-done' : '') + '" data-cid="' + v.id + '">' +
         '<div class="cinema-thumb">' +
           '<img src="' + thumb + '" alt="' + esc(v.title) + '" loading="lazy">' +
-          '<span class="cinema-thumb-badge">' + esc(v.level) + ' · ' + esc(v.tag) + '</span>' +
+          '<span class="cinema-thumb-badge">' + esc(v.level) + ' · ' + esc(v.tag || (v.cat === 'movie' ? '🎬 Кино' : v.cat === 'meme' ? '😂 Мем' : v.cat === 'song' ? '🎵 Песня' : 'Клип')) + '</span>' +
           '<span class="cinema-thumb-play">' + (done ? '✓ Пройдено' : '▶ 4 ⚡') + '</span>' +
         '</div>' +
         '<div class="cinema-tile-title">' + esc(v.title) + '</div>' +
@@ -821,10 +836,20 @@
     renderCinemaOverlay();
   }
 
+  function cinemaCatLabel(v) {
+    return v.tag || (v.cat === 'movie' ? '🎬 Кино' : v.cat === 'meme' ? '😂 Мем' : v.cat === 'song' ? '🎵 Песня' : 'Клип');
+  }
+
   function renderCinemaOverlay() {
     var cs = cinemaSession;
     if (!cs) return;
     var v = cs.clip;
+    var enLine = v.en || v.enLine || '';
+    var ruLine = v.ru || v.ruLine || '';
+    var qObj = v.quiz || { q: v.question || '', options: v.options || [], ans: typeof v.answerIndex === 'number' ? v.answerIndex : 0, note: '' };
+    var opts = Array.isArray(qObj.options) ? qObj.options : [];
+    var ansIdx = typeof qObj.ans === 'number' ? qObj.ans : 0;
+
     $('lessonProg').style.width = cs.checked ? '100%' : '50%';
     $('lessonMeta').textContent = '🎬 ' + v.level;
 
@@ -841,7 +866,7 @@
       '<div class="cinema-stage">' +
         '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px">' +
           '<h2 class="q-title">' + esc(v.title) + '</h2>' +
-          '<span class="q-badge">' + esc(v.tag) + '</span>' +
+          '<span class="q-badge">' + esc(cinemaCatLabel(v)) + '</span>' +
         '</div>' +
         mediaHtml +
         '<div class="cinema-bar">' +
@@ -851,12 +876,12 @@
           '</div>' +
           '<button type="button" class="btn3d sm" id="cModeBtn">' + (cs.audioMode ? '📺 Видео' : '🔊 Аудио-версия') + '</button>' +
         '</div>' +
-        (cs.subs ? '<div class="cinema-subs"><b>EN:</b> ' + esc(v.enLine) + '<br><span class="muted"><b>RU:</b> ' + esc(v.ruLine) + '</span></div>' : '') +
-        '<div style="font-weight:900;font-size:.94rem">' + esc(v.question) + '</div>' +
-        '<div class="choices">' + v.options.map(function (o, i) {
+        (cs.subs ? '<div class="cinema-subs"><b>EN:</b> ' + esc(enLine) + '<br><span class="muted"><b>RU:</b> ' + esc(ruLine) + '</span></div>' : '') +
+        '<div style="font-weight:900;font-size:.94rem">' + esc(qObj.q) + '</div>' +
+        '<div class="choices">' + opts.map(function (o, i) {
           var cls = 'choice-card' + (cs.picked === i ? ' is-sel' : '');
           if (cs.checked) {
-            if (i === v.answerIndex) cls += ' is-ok';
+            if (i === ansIdx) cls += ' is-ok';
             else if (cs.picked === i) cls += ' is-bad';
           }
           return '<button type="button" class="' + cls + '" data-copt="' + i + '"><span class="choice-num">' + (i + 1) + '</span><span>' + esc(o) + '</span></button>';
@@ -865,10 +890,10 @@
 
     var foot = $('lessonFoot');
     if (cs.checked) {
-      var ok = cs.picked === v.answerIndex;
+      var ok = cs.picked === ansIdx;
       foot.className = 'lesson-foot ' + (ok ? 'is-ok' : 'is-bad');
       $('footInner').innerHTML =
-        '<div class="fb-wrap"><div class="fb-title">' + (ok ? '✅ Верно! +25 XP' : '❌ Верный вариант: «' + esc(v.options[v.answerIndex]) + '»') + '</div></div>' +
+        '<div class="fb-wrap"><div class="fb-title">' + (ok ? '✅ Верно! +25 XP' : '❌ Верный вариант: «' + esc(opts[ansIdx] || '') + '»') + '</div>' + (qObj.note ? '<div class="fb-note">' + esc(qObj.note) + '</div>' : '') + '</div>' +
         '<button type="button" id="cDoneBtn" class="btn3d ' + (ok ? 'green' : 'blue') + '">К списку клипов</button>';
       $('cDoneBtn').onclick = function () { closeLesson(); renderCinema(); };
     } else {
@@ -878,7 +903,7 @@
         '<button type="button" id="cCheckBtn" class="btn3d green"' + (cs.picked === null ? ' disabled' : '') + '>Проверить</button>';
       $('cCheckBtn').onclick = function () {
         cs.checked = true;
-        var ok = cs.picked === v.answerIndex;
+        var ok = cs.picked === ansIdx;
         chime(ok);
         if (ok) {
           if (!state.doneVideos[v.id]) { state.doneVideos[v.id] = true; state.xp += 25; }
@@ -892,10 +917,10 @@
       };
     }
 
-    if ($('cAudioBtn')) $('cAudioBtn').onclick = function () { speak(v.enLine, false); };
-    $('cReplayBtn').onclick = function () { cs.replayN++; if (cs.audioMode) speak(v.enLine, false); else renderCinemaOverlay(); };
+    if ($('cAudioBtn')) $('cAudioBtn').onclick = function () { speak(enLine, false); };
+    $('cReplayBtn').onclick = function () { cs.replayN++; if (cs.audioMode) speak(enLine, false); else renderCinemaOverlay(); };
     $('cSubsBtn').onclick = function () { cs.subs = !cs.subs; renderCinemaOverlay(); };
-    $('cModeBtn').onclick = function () { cs.audioMode = !cs.audioMode; renderCinemaOverlay(); if (cs.audioMode) speak(v.enLine, false); };
+    $('cModeBtn').onclick = function () { cs.audioMode = !cs.audioMode; renderCinemaOverlay(); if (cs.audioMode) speak(enLine, false); };
     $('lessonBody').querySelectorAll('[data-copt]').forEach(function (b) {
       b.addEventListener('click', function () {
         if (cs.checked) return;
