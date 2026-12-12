@@ -319,11 +319,64 @@
   function applyTheme() {
     document.documentElement.setAttribute('data-theme', state.theme === 'dark' ? 'dark' : 'light');
   }
+  function isGuestMode() {
+    var s = AUTH ? AUTH.getSession() : null;
+    return !s || !!s.isGuest;
+  }
+
+  function openGuestLockModal(featureName) {
+    var hasLoc = AUTH && AUTH.hasLocalProfile ? AUTH.hasLocalProfile() : false;
+    openModal(
+      '<div style="text-align:center">' + snakeImg('smart', 72, true) +
+        '<div class="guest-lock-badge">🔒 Доступно с профилем</div>' +
+        '<h2 class="snake-scale-text" style="margin:4px 0 6px">' + esc(featureName) + '</h2>' +
+        '<p class="muted" style="margin:0 0 12px;font-size:.88rem">В гостевом режиме открыты <b>1-й урок A0</b> и <b>Тест уровня</b>. Создайте бесплатный профиль за 30 секунд (без почты и ПДн), чтобы открыть все разделы и сохранить прогресс.</p>' +
+      '</div>' +
+      '<div class="modal-actions">' +
+        (!hasLoc ? '<button type="button" id="glRegBtn" class="btn3d green full">Создать профиль (ник + пароль)</button>' : '') +
+        '<button type="button" id="glLoginBtn" class="btn3d ' + (hasLoc ? 'green' : 'blue') + ' full">Войти в профиль</button>' +
+        '<button type="button" id="glCloseBtn" class="btn3d full">Остаться гостем</button>' +
+      '</div>'
+    );
+    if ($('glRegBtn')) $('glRegBtn').onclick = function () { openAuthModal('register'); };
+    $('glLoginBtn').onclick = function () { openAuthModal('login'); };
+    $('glCloseBtn').onclick = closeModal;
+  }
+
+  function renderGuestLockedView(el, title, desc) {
+    var hasLoc = AUTH && AUTH.hasLocalProfile ? AUTH.hasLocalProfile() : false;
+    el.innerHTML =
+      '<div class="card guest-lock-card">' +
+        snakeImg('smart', 84, true) +
+        '<div class="guest-lock-badge">🔒 Гостевой режим</div>' +
+        '<h2 class="snake-scale-text" style="margin:6px 0">' + esc(title) + '</h2>' +
+        '<p class="muted" style="margin:0 0 14px;font-size:.9rem">' + esc(desc) + '</p>' +
+        '<div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center">' +
+          (!hasLoc ? '<button type="button" class="btn3d green" data-glock="register">Создать профиль (без ПДн)</button>' : '') +
+          '<button type="button" class="btn3d ' + (hasLoc ? 'green' : 'blue') + '" data-glock="login">Войти</button>' +
+        '</div>' +
+      '</div>';
+    el.querySelectorAll('[data-glock]').forEach(function (b) {
+      b.onclick = function () { openAuthModal(b.getAttribute('data-glock')); };
+    });
+  }
+
   function renderTopbar() {
     if ($('topLevel')) $('topLevel').textContent = state.level;
     if ($('topStreak')) $('topStreak').textContent = String(state.streak || 0);
     if ($('topEnergy')) $('topEnergy').textContent = state.energy + '/' + ENERGY_MAX;
     if ($('topHearts')) $('topHearts').textContent = String(state.hearts);
+    var gb = $('guestBanner');
+    if (gb) {
+      var guest = isGuestMode();
+      gb.hidden = !guest;
+      if (guest && $('guestBannerBtn')) {
+        var hasLoc = AUTH && AUTH.hasLocalProfile ? AUTH.hasLocalProfile() : false;
+        $('guestBannerBtn').textContent = hasLoc
+          ? '👤 Гостевой режим · Войти в профиль →'
+          : '👤 Гостевой режим · Создать профиль →';
+      }
+    }
   }
 
   var currentView = 'path';
@@ -466,15 +519,18 @@
     var html = chips;
     var offsets = ['off-0', 'off-1', 'off-2'];
 
+    var guestNow = isGuestMode();
     units.forEach(function (unit) {
       var globalIdx = DATA.UNITS.indexOf(unit);
-      var st = unitStatus(unit, globalIdx);
+      var guestLocked = guestNow && globalIdx > 0;
+      var st = guestLocked ? 'guest_locked' : unitStatus(unit, globalIdx);
       var off = offsets[globalIdx % 3];
       var cost = unitEnergyCost(unit);
-      var nodeCls = st === 'done' || st === 'tested' ? 'done' : st === 'current' ? 'current' : st === 'unlocked' ? 'unlocked' : 'locked';
+      var nodeCls = guestLocked ? 'locked' : (st === 'done' || st === 'tested' ? 'done' : st === 'current' ? 'current' : st === 'unlocked' ? 'unlocked' : 'locked');
       var badge = st === 'current' ? '<button type="button" class="node-tag" data-unit="' + unit.id + '">Начать · ' + cost + ' ⚡</button>' : '';
       var mascot = st === 'current' ? '<div class="node-mascot">' + snakeImg('idle', 64, true) + '</div>' : '';
-      var sub = st === 'done' ? 'Пройдено ✓ · ' + cost + ' ⚡' : st === 'tested' ? 'Открыто тестом ✓ · ' + cost + ' ⚡' : st === 'locked' ? 'Пройдите предыдущий блок или Тест' : unit.subtitle + ' · ' + cost + ' ⚡';
+      var sub = guestLocked ? '🔒 Создайте профиль, чтобы открыть' : (st === 'done' ? 'Пройдено ✓ · ' + cost + ' ⚡' : st === 'tested' ? 'Открыто тестом ✓ · ' + cost + ' ⚡' : st === 'locked' ? 'Пройдите предыдущий блок или Тест' : unit.subtitle + ' · ' + cost + ' ⚡');
+      var iconTxt = guestLocked ? '🔒' : (st === 'done' || st === 'tested' ? '★' : unit.icon);
       html += '<section class="unit-section">' +
         '<div class="unit-banner lv-' + unit.level + '">' +
           '<div><div class="unit-kicker">Уровень ' + unit.level + '</div><div class="unit-title">' + esc(unit.title) + '</div></div>' +
@@ -482,7 +538,7 @@
         '</div>' +
         '<div class="path-nodes"><div class="node-wrap ' + off + '">' +
           badge +
-          '<button type="button" class="node-btn ' + nodeCls + '" data-unit="' + unit.id + '" aria-label="' + esc(unit.title) + '">' + (st === 'done' || st === 'tested' ? '★' : unit.icon) + '</button>' +
+          '<button type="button" class="node-btn ' + nodeCls + '" data-unit="' + unit.id + '"' + (guestLocked ? ' data-glocked="1"' : '') + ' aria-label="' + esc(unit.title) + '">' + iconTxt + '</button>' +
           mascot +
           '<div class="node-label">' + esc(unit.title) + '</div>' +
           '<div class="node-sub">' + esc(sub) + '</div>' +
@@ -499,6 +555,7 @@
     });
     el.querySelectorAll('[data-unit]').forEach(function (b) {
       b.addEventListener('click', function () {
+        if (b.getAttribute('data-glocked') === '1') { openGuestLockModal('Все уроки курса'); return; }
         var uid = b.getAttribute('data-unit');
         var u = DATA.UNITS.find(function (x) { return x.id === uid; });
         var st = unitStatus(u, DATA.UNITS.indexOf(u));
@@ -524,6 +581,10 @@
   /* ==================== 2. Вкладка «Ситуации» (Vosk + чипсы-слова + 1 экран 100dvh) ==================== */
   function renderSituations() {
     var el = $('view-situations');
+    if (isGuestMode()) {
+      renderGuestLockedView(el, 'Жизненные ситуации', 'Создайте бесплатный профиль (без почты и ПДн), чтобы открыть голосовые диалоги и жизненные ситуации.');
+      return;
+    }
     var html = '<div class="section-head">' + snakeImg('idle', 56, true) +
       '<div><h1 class="section-title">Жизненные ситуации</h1><p class="muted" style="margin:2px 0 0;font-size:.86rem">Полезные фразы + голосовой диалог (локальный Vosk со словарём сцены · 4 ⚡)</p></div></div>' +
       '<div class="sit-grid">';
@@ -841,6 +902,10 @@
   var cinemaHourBucket = -1;
   function renderCinema() {
     var el = $('view-cinema');
+    if (isGuestMode()) {
+      renderGuestLockedView(el, 'Кино и клипы', 'Создайте бесплатный профиль (без почты и ПДн), чтобы смотреть короткие клипы с разбором фраз.');
+      return;
+    }
     var batch = window.getHourlyCinemaBatch ? window.getHourlyCinemaBatch(Date.now(), state.doneVideos) : { clips: V2.VIDEO_CLIPS || [], nextUpdateMs: 3600000, hourBucket: 0 };
     cinemaHourBucket = batch.hourBucket;
 
@@ -998,6 +1063,10 @@
   /* ==================== 4. Вкладка «Словарь / Повторение» ==================== */
   function renderReview() {
     var el = $('view-review');
+    if (isGuestMode()) {
+      renderGuestLockedView(el, 'Работа над ошибками и испытания', 'Создайте бесплатный профиль (без почты и ПДн), чтобы сохранять ошибки, повторять слова и проходить испытания.');
+      return;
+    }
     var srsList = Object.keys(state.srs).map(function (k) { return state.srs[k]; });
     var mistakesCount = state.mistakes.length;
     var html = '<div class="card">' +
@@ -1036,7 +1105,7 @@
   function showRecoveryKeyModal(displayName, recoveryKey) {
     openModal(
       '<div class="hero-snake">' + snakeImg('happy', 58, true) +
-        '<div><h2 class="snake-scale-text" style="margin:0">Сохраните ключ восстановления</h2>' +
+        '<div><h2 class="snake-scale-text rec-title" style="margin:0">Сохраните ключ восстановления</h2>' +
         '<p class="muted" style="margin:2px 0 0;font-size:.84rem">Профиль <b>' + esc(displayName) + '</b> создан без почты и телефона.</p></div></div>' +
       '<p class="muted" style="margin:0 0 8px;font-size:.85rem">Этот ключ показывается <b>только один раз</b>. Если забудете пароль, восстановить доступ и весь прогресс можно только с ним:</p>' +
       '<div id="recKeyValue" class="rec-key-box">' + esc(recoveryKey) + '</div>' +
@@ -1152,7 +1221,7 @@
             '<button type="button" id="authSubmitBtn" class="btn3d green full">' + (tab === 'register' ? 'Создать профиль и получить ключ' : 'Войти в профиль') + '</button>' +
           '</div>' +
           (tab === 'login' ? '<button type="button" id="forgotPassLink" class="auth-link-btn">Забыли пароль? Восстановить по ключу →</button>' : '') +
-          '<div class="auth-note">🔒 Личные данные не собираются. ' + (tab === 'register' ? 'После создания вы получите одноразовый Ключ восстановления на случай, если забудете пароль.' : 'Доступ к профилю защищён паролем и Ключом восстановления без почты.') + '</div>';
+          '<div class="auth-note">🔒 Личные данные не собираются. ' + (tab === 'register' ? 'После создания вы получите одноразовый Ключ восстановления на случай, если забудете пароль.' : 'Сейчас профили хранятся локально в этом браузере. Для переноса на другое устройство используйте вкладку «Код переноса» (SS1).') + '</div>';
       }
 
       openModal(
@@ -1415,17 +1484,20 @@
   }
 
   function showWelcomeModal() {
+    var hasLoc = AUTH && AUTH.hasLocalProfile ? AUTH.hasLocalProfile() : false;
     openModal(
-      '<div style="text-align:center">' + snakeImg('greet', 96, true) +
+      '<div style="text-align:center">' + snakeImg('idle', 84, true) +
       '<h2 class="snake-scale-text" style="margin:8px 0 6px">Добро пожаловать в SnakeSpeak!</h2>' +
-      '<p class="muted" style="margin:0 0 12px">Учите английский с нуля до B1: уроки, голосовые диалоги и живые клипы. Стартовый запас — <b>20 ⚡</b> и <b>5 ❤️</b>.</p></div>' +
+      '<p class="muted" style="margin:0 0 12px;font-size:.9rem">Создайте бесплатный профиль (ник + пароль без почты и ПДн), чтобы открыть все уроки, Ситуации и Кино и сохранить прогресс.</p></div>' +
       '<div class="modal-actions">' +
-        '<button type="button" id="wStartA0" class="btn3d green full">🌱 Начать с нуля (A0)</button>' +
-        '<button type="button" id="wStartTest" class="btn3d blue full">🎓 Пройти тест уровня (0 ⚡)</button>' +
-      '</div>'
+        (!hasLoc ? '<button type="button" id="wCreateProf" class="btn3d green full">Создать профиль (ник + пароль)</button>' : '') +
+        '<button type="button" id="wLoginProf" class="btn3d ' + (hasLoc ? 'green' : 'blue') + ' full">Войти</button>' +
+      '</div>' +
+      '<button type="button" id="wTryGuest" class="auth-link-btn" style="margin-top:10px">Попробовать как гость (1-й урок и тест)</button>'
     );
-    $('wStartA0').onclick = function () { state.onboarded = true; saveState(); closeModal(); showView('path'); };
-    $('wStartTest').onclick = function () { state.onboarded = true; saveState(); closeModal(); startPlacementTest(); };
+    if ($('wCreateProf')) $('wCreateProf').onclick = function () { state.onboarded = true; saveState(); openAuthModal('register'); };
+    $('wLoginProf').onclick = function () { state.onboarded = true; saveState(); openAuthModal('login'); };
+    $('wTryGuest').onclick = function () { state.onboarded = true; saveState(); closeModal(); showView('path'); };
   }
 
   /* ==================== 6. Движок уроков, блица ⚡ и испытаний ❤️ (100dvh без скролла) ==================== */
@@ -1985,11 +2057,15 @@
   $('topLevel').addEventListener('click', function () { state.filterLevel = state.level; saveState(); showView('path'); });
   $('topEnergyBtn').addEventListener('click', function () { openEnergyModal(0); });
   $('topHeartsBtn').addEventListener('click', function () { openHeartsModal(false); });
+  if ($('guestBannerBtn')) $('guestBannerBtn').addEventListener('click', function () {
+    var hasLoc = AUTH && AUTH.hasLocalProfile ? AUTH.hasLocalProfile() : false;
+    openAuthModal(hasLoc ? 'login' : 'register');
+  });
 
   tickEconomy();
   applyTheme();
   renderTopbar();
   showView('path');
-  if (!state.onboarded) showWelcomeModal();
+  if (isGuestMode() && !state.onboarded) showWelcomeModal();
   window.__lq = { state: state, startPlacementTest: startPlacementTest, showView: showView, openEnergyModal: openEnergyModal, openHeartsModal: openHeartsModal, openAuthModal: openAuthModal };
 })();
