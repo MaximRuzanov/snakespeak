@@ -360,7 +360,9 @@ button, input { font-family: inherit; }
 }
 .topbar-right { display: flex; align-items: center; gap: 6px; }
 @media (max-width: 440px) {
-  .node-mascot { right: -64px; transform: scale(0.78); }
+  .path-nodes { overflow-x: clip; }
+  .node-mascot { right: -54px; transform: scale(0.76); }
+  .node-wrap.off-2 .node-mascot { right: auto; left: -54px; }
 }
 
 /* ==================== SnakeSpeak v2: Змеиный шрифт, чешуя, 4 арта, Ситуации и Кино ==================== */

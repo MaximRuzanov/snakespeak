@@ -338,6 +338,22 @@
   var _chimeOkLast = -1;
   var _chimeErrBag = [];
   var _chimeErrLast = -1;
+  var _activeChimeNodes = [];
+
+  function stopActiveChime() {
+    if (!_activeChimeNodes.length) return;
+    _activeChimeNodes.forEach(function (osc) { try { osc.stop(); osc.disconnect(); } catch (e) {} });
+    _activeChimeNodes = [];
+  }
+
+  function ruPlural(n, one, few, many) {
+    var a = Math.abs(n) % 100;
+    var b = a % 10;
+    if (a > 10 && a < 20) return many;
+    if (b > 1 && b < 5) return few;
+    if (b === 1) return one;
+    return many;
+  }
 
   function pickChimeVariant(ok) {
     if (ok) {
@@ -370,10 +386,12 @@
       if (!AC) return variantIdx;
       if (!audioCtx) audioCtx = new AC();
       if (audioCtx.state === 'suspended') audioCtx.resume();
+      stopActiveChime();
       var now = audioCtx.currentTime;
       var notes = ok ? CHIME_OK_VARIANTS[variantIdx] : CHIME_ERR_VARIANTS[variantIdx];
       notes.forEach(function (n) {
         var osc = audioCtx.createOscillator();
+        _activeChimeNodes.push(osc);
         var gain = audioCtx.createGain();
         osc.type = n.w || 'sine';
         var start = now + n.t;
@@ -786,12 +804,12 @@
       var dr = getDailyReviewStats();
       if (dr.totalSrs > 0 || dr.mistakesCount > 0) {
         if (dr.totalDue > 0) {
-          var subHard = dr.hardCount > 0 ? ' (' + dr.hardCount + ' ошибок/сложных тем)' : '';
+          var subHard = dr.hardCount > 0 ? ' (' + dr.hardCount + ' ' + ruPlural(dr.hardCount, 'ошибка/сложная тема', 'ошибки/сложные темы', 'ошибок/сложных тем') + ')' : '';
           dailyCard = '<div class="daily-rev-card">' +
             '<div class="daily-rev-head">' +
               snakeImg('smart', 40, true) +
               '<div class="daily-rev-text">' +
-                '<div class="daily-rev-title">🔁 Повторение дня · ' + dr.totalDue + ' заданий' + subHard + '</div>' +
+                '<div class="daily-rev-title">🔁 Повторение дня · ' + dr.totalDue + ' ' + ruPlural(dr.totalDue, 'задание', 'задания', 'заданий') + subHard + '</div>' +
                 '<div class="daily-rev-sub">Освежите память и сохраните 🔥 · приоритет ошибок и сложного</div>' +
               '</div>' +
             '</div>' +
@@ -1434,7 +1452,7 @@
       '<div class="hero-snake">' + snakeImg(dr.totalDue ? 'smart' : 'happy', 64, true) +
         '<div><h2 class="snake-scale-text" style="margin:0">🗓 Ежедневное повторение (SM-2)</h2><p class="muted" style="margin:4px 0 0">' +
         (dr.totalDue
-          ? 'На сегодня готово <b>' + dr.totalDue + ' заданий</b>' + (dr.hardCount ? ' (приоритет: ' + dr.hardCount + ' ошибок и сложных тем)' : '') + '. Бесплатно (0 ⚡), интервалы 1 → 3 → 7 → 14 → 30 дней.'
+          ? 'На сегодня готово <b>' + dr.totalDue + ' ' + ruPlural(dr.totalDue, 'задание', 'задания', 'заданий') + '</b>' + (dr.hardCount ? ' (приоритет: ' + dr.hardCount + ' ' + ruPlural(dr.hardCount, 'ошибка/сложная тема', 'ошибки/сложные темы', 'ошибок/сложных тем') + ')' : '') + '. Бесплатно (0 ⚡), интервалы 1 → 3 → 7 → 14 → 30 дней.'
           : (dr.totalSrs ? 'Все слова на сегодня повторены! Следующая очередь созреет завтра.' : 'Пройдите первый урок — слова автоматически попадут в ежедневное повторение.')) +
         '</p></div></div>' +
       '<div class="grid-2" style="margin-bottom:10px">' +
