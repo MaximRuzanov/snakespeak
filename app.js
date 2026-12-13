@@ -301,24 +301,97 @@
   var currentAudio = null;
   var audioCtx = null;
 
+  // 5 разнообразных сигналов на верный ответ и 2 на ошибку (случайный перебор без повторов подряд)
+  var CHIME_OK_VARIANTS = [
+    // 0: Светлый мажорный аккорд вверх (C5 -> E5 -> G5)
+    [{ t: 0.00, d: 0.11, f1: 523.25, f2: 523.25, w: 'triangle', v: 0.075 },
+     { t: 0.07, d: 0.11, f1: 659.25, f2: 659.25, w: 'triangle', v: 0.075 },
+     { t: 0.14, d: 0.18, f1: 783.99, f2: 783.99, w: 'triangle', v: 0.085 }],
+    // 1: Хрустальный колокольчик (E5 -> B5)
+    [{ t: 0.00, d: 0.13, f1: 659.25, f2: 665.00, w: 'sine', v: 0.08 },
+     { t: 0.09, d: 0.22, f1: 987.77, f2: 987.77, w: 'sine', v: 0.075 }],
+    // 2: Игривое короткое арпеджио (D5 -> F#5 -> A5 -> D6)
+    [{ t: 0.00, d: 0.08, f1: 587.33, f2: 587.33, w: 'triangle', v: 0.07 },
+     { t: 0.06, d: 0.08, f1: 739.99, f2: 739.99, w: 'triangle', v: 0.07 },
+     { t: 0.12, d: 0.09, f1: 880.00, f2: 880.00, w: 'triangle', v: 0.075 },
+     { t: 0.18, d: 0.17, f1: 1174.66, f2: 1174.66, w: 'sine', v: 0.07 }],
+    // 3: Тёплая маримба (G4 -> B4 -> D5)
+    [{ t: 0.00, d: 0.09, f1: 392.00, f2: 396.00, w: 'sine', v: 0.09 },
+     { t: 0.08, d: 0.09, f1: 493.88, f2: 498.00, w: 'sine', v: 0.09 },
+     { t: 0.16, d: 0.16, f1: 587.33, f2: 587.33, w: 'sine', v: 0.085 }],
+    // 4: Искра успеха (C5 -> G5 -> C6)
+    [{ t: 0.00, d: 0.10, f1: 523.25, f2: 587.33, w: 'triangle', v: 0.075 },
+     { t: 0.08, d: 0.11, f1: 783.99, f2: 783.99, w: 'sine', v: 0.08 },
+     { t: 0.15, d: 0.20, f1: 1046.50, f2: 1046.50, w: 'triangle', v: 0.07 }]
+  ];
+
+  var CHIME_ERR_VARIANTS = [
+    // 0: Мягкий нисходящий тон (E4 -> C4)
+    [{ t: 0.00, d: 0.14, f1: 329.63, f2: 261.63, w: 'sine', v: 0.085 },
+     { t: 0.12, d: 0.16, f1: 246.94, f2: 196.00, w: 'sine', v: 0.075 }],
+    // 1: Двойной приглушённый «боп-боп» (A3 -> F3)
+    [{ t: 0.00, d: 0.10, f1: 220.00, f2: 205.00, w: 'triangle', v: 0.08 },
+     { t: 0.12, d: 0.16, f1: 174.61, f2: 155.56, w: 'triangle', v: 0.08 }]
+  ];
+
+  var _chimeOkBag = [];
+  var _chimeOkLast = -1;
+  var _chimeErrBag = [];
+  var _chimeErrLast = -1;
+
+  function pickChimeVariant(ok) {
+    if (ok) {
+      if (!_chimeOkBag.length) {
+        _chimeOkBag = shuffle([0, 1, 2, 3, 4]);
+        if (_chimeOkBag[0] === _chimeOkLast && _chimeOkBag.length > 1) {
+          var tmp = _chimeOkBag[0]; _chimeOkBag[0] = _chimeOkBag[1]; _chimeOkBag[1] = tmp;
+        }
+      }
+      _chimeOkLast = _chimeOkBag.shift();
+      return _chimeOkLast;
+    } else {
+      if (!_chimeErrBag.length) {
+        _chimeErrBag = shuffle([0, 1, 0, 1]);
+        if (_chimeErrBag[0] === _chimeErrLast && _chimeErrBag.length > 1) {
+          var sw = _chimeErrBag.findIndex(function (x) { return x !== _chimeErrLast; });
+          if (sw > 0) { var t2 = _chimeErrBag[0]; _chimeErrBag[0] = _chimeErrBag[sw]; _chimeErrBag[sw] = t2; }
+        }
+      }
+      _chimeErrLast = _chimeErrBag.shift();
+      return _chimeErrLast;
+    }
+  }
+
   function chime(ok) {
-    if (!state.soundOn) return;
+    if (!state.soundOn) return -1;
+    var variantIdx = pickChimeVariant(!!ok);
     try {
       var AC = window.AudioContext || window.webkitAudioContext;
-      if (!AC) return;
+      if (!AC) return variantIdx;
       if (!audioCtx) audioCtx = new AC();
       if (audioCtx.state === 'suspended') audioCtx.resume();
       var now = audioCtx.currentTime;
-      var osc = audioCtx.createOscillator();
-      var gain = audioCtx.createGain();
-      osc.type = ok ? 'triangle' : 'sine';
-      osc.frequency.setValueAtTime(ok ? 523.25 : 260, now);
-      osc.frequency.exponentialRampToValueAtTime(ok ? 783.99 : 196, now + 0.14);
-      gain.gain.setValueAtTime(0.08, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
-      osc.connect(gain); gain.connect(audioCtx.destination);
-      osc.start(now); osc.stop(now + 0.23);
+      var notes = ok ? CHIME_OK_VARIANTS[variantIdx] : CHIME_ERR_VARIANTS[variantIdx];
+      notes.forEach(function (n) {
+        var osc = audioCtx.createOscillator();
+        var gain = audioCtx.createGain();
+        osc.type = n.w || 'sine';
+        var start = now + n.t;
+        var end = start + n.d;
+        osc.frequency.setValueAtTime(n.f1, start);
+        if (n.f2 && n.f2 !== n.f1) {
+          osc.frequency.exponentialRampToValueAtTime(n.f2, end);
+        }
+        gain.gain.setValueAtTime(0.0001, start);
+        gain.gain.linearRampToValueAtTime(n.v || 0.08, start + 0.015);
+        gain.gain.exponentialRampToValueAtTime(0.0008, end);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(start);
+        osc.stop(end + 0.015);
+      });
     } catch (e) {}
+    return variantIdx;
   }
 
   function speakFallbackTTS(text, slow) {
@@ -2514,5 +2587,5 @@
   renderTopbar();
   showView('path');
   if (isGuestMode() && !state.onboarded) showWelcomeModal();
-  window.__lq = { state: state, startPlacementTest: startPlacementTest, startDailyReview: startDailyReview, ensureLevelLoaded: ensureLevelLoaded, getDailyReviewStats: getDailyReviewStats, showView: showView, openEnergyModal: openEnergyModal, openHeartsModal: openHeartsModal, openAuthModal: openAuthModal };
+  window.__lq = { state: state, chime: chime, startPlacementTest: startPlacementTest, startDailyReview: startDailyReview, ensureLevelLoaded: ensureLevelLoaded, getDailyReviewStats: getDailyReviewStats, showView: showView, openEnergyModal: openEnergyModal, openHeartsModal: openHeartsModal, openAuthModal: openAuthModal };
 })();
